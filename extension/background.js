@@ -14,6 +14,10 @@ const ENGINE = { STOPPED: 1, NO_PROFILE: 2, READY: 3, ERROR: 4 };
 const RECONNECT_DELAY_MS = 3000;
 const EDITOR_CALLS = new Set(["getChanges", "makeChanges", "getCharacterRectangle", "getLineParagraphTerminators"]);
 const FRAME_TIMEOUT_MS = 500;
+// Editors such as Miro's re-create their text field while it is being edited. A field that
+// disappears and comes back within this time is not reported to Dragon as "left".
+const DEACTIVATE_DELAY_MS = 400;
+const EOL = "\r\n";
 // Command ids: built-ins below 1000, page elements from 1000 upwards
 const CMD_SHOW_LINKS = 100;
 const CMD_CANCEL = 101;
@@ -236,6 +240,9 @@ function onHostMessage(msg) {
     case "cancelDisambiguation":
       if (page) clearNumbers(tabId, page);
       return;
+    case "getLineParagraphTerminators":
+      // always the same answer; never fail here (Dragon gives up on the field if it does)
+      return respond(msg, true, { Line: EOL, Paragraph: EOL + EOL });
     case "getExtensionVersion":
       return respond(msg, true, { version: VERSION });
     case "getDebugInfo":
@@ -247,8 +254,12 @@ function onHostMessage(msg) {
   }
 }
 
-function forwardToEditor(msg, page) {
+function forwardToEditor(msg, page, attempt) {
+  attempt = attempt || 0;
   if (!page || page.editorFrameId === null) {
+    if (page && attempt < 2) {   // a field may be re-appearing right now
+      return setTimeout(() => forwardToEditor(msg, pages.get(msg.pageId), attempt + 1), 150);
+    }
     return respond(msg, false, "no active editor");
   }
   let args = null;
@@ -262,6 +273,10 @@ function forwardToEditor(msg, page) {
     { frameId: page.editorFrameId })
     .then(res => {
       if (!res) return respond(msg, false, "no response from page");
+      if (res.error && res.retry && attempt < 2) {
+        log("editor busy, retrying", msg.fnName);
+        return setTimeout(() => forwardToEditor(msg, pages.get(msg.pageId), attempt + 1), 150);
+      }
       if (res.error) return respond(msg, false, res.error);
       respond(msg, true, res.result);
     })
@@ -492,19 +507,34 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     case "odb-editor-state": {
       const page = getPage(tabId);
       if (msg.active) {
+        const wasPendingOff = !!page.deactivateTimer;
+        clearTimeout(page.deactivateTimer);
+        page.deactivateTimer = null;
         if (page.editorFrameId === frameId && page.editorId === msg.editorId) return;
+        const switching = !!page.editorId || wasPendingOff;
         page.editorFrameId = frameId;
         page.editorId = msg.editorId;
         page.editorNatText = !!msg.natText;
         page.url = sender.tab.url || page.url;
+        if (switching && page.lastReportedNatText === page.editorNatText) {
+          // field replaced (e.g. Miro re-render) or moved: Dragon keeps dictating, no off/on
+          log("editor replaced:", page.editorId);
+          return;
+        }
+        page.lastReportedNatText = page.editorNatText;
         request(tabId, "setDictationActive", { active: true, useNatText: page.editorNatText });
         request(tabId, "setActiveURL", { url: sender.url || page.url });
         request(tabId, "onUserInteraction", { jsonData: JSON.stringify({ type: "activateEditor" }) });
       } else if (page.editorFrameId === frameId && page.editorId === msg.editorId) {
-        page.editorFrameId = null;
-        page.editorId = "";
-        page.editorNatText = false;
-        request(tabId, "setDictationActive", { active: false, useNatText: false });
+        clearTimeout(page.deactivateTimer);
+        page.deactivateTimer = setTimeout(() => {
+          page.deactivateTimer = null;
+          page.editorFrameId = null;
+          page.editorId = "";
+          page.editorNatText = false;
+          page.lastReportedNatText = null;
+          request(tabId, "setDictationActive", { active: false, useNatText: false });
+        }, DEACTIVATE_DELAY_MS);
       }
       return;
     }

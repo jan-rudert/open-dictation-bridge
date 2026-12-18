@@ -65,7 +65,7 @@
 
   function activate(el, natText) {
     if (current === el && currentNatText === natText) return;
-    if (current) deactivate();
+    // switching fields: report the new one only; the background script handles the change
     current = el;
     currentNatText = natText;
     send({ type: "odb-editor-state", active: true, editorId: editorIdFor(el), natText });
@@ -111,10 +111,14 @@
         return Promise.resolve(true);
     }
     if (msg.type !== "odb-editor") return;
-    const ed = findEditor();
-    if (!ed || editorIdFor(ed.el) !== msg.editorId) {
-      return Promise.resolve({ error: "editor no longer focused" });
+    // Use the field that has focus now; it may be a fresh copy of the one Dragon knows
+    // (Miro re-creates its text field while editing).
+    let ed = findEditor();
+    if (!ed && current && current.isConnected) {
+      ed = currentNatText ? { el: current, natText: true, impl: null }
+        : { el: current, natText: false, impl: ODB.plaintext.isSupported(current) ? ODB.plaintext : ODB.richtext };
     }
+    if (!ed) return Promise.resolve({ error: "editor no longer focused", retry: true });
     const el = ed.el;
     if (ed.natText) {
       // simple dictation mode: Dragon types itself; only line ends are answered

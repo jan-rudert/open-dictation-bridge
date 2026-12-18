@@ -2,7 +2,6 @@ const { JSDOM } = require("jsdom");
 const fs = require("fs");
 const assert = require("assert");
 const SRC = require("path").join(__dirname, "..", "extension") + "/";
-// run: npm i jsdom && node test/editor-and-routing.test.js
 
 let pass = 0;
 function t(name, fn) { fn(); pass++; console.log("  ok -", name); }
@@ -169,13 +168,36 @@ vm.runInContext(fs.readFileSync(SRC + "background.js", "utf8"), ctx);
     runtimeListener({ type: "odb-editor-state", active: false, editorId: "odb-other" }, tab(61, 0));
     assert.strictEqual(posted.length, n);
   });
-  t("blur of active editor -> setDictationActive false", () => {
+  // --- Miro-style flicker: field replaced within a few ms -> Dragon sees nothing
+  {
+    const before = posted.length;
     runtimeListener({ type: "odb-editor-state", active: false, editorId: "odb-x1" }, tab(61, 7));
+    runtimeListener({ type: "odb-editor-state", active: true, editorId: "odb-x2" }, tab(61, 7));
+    await new Promise(r => setTimeout(r, 450));
+    t("field replaced quickly: no off/on sent to Dragon", () => {
+      assert.strictEqual(posted.slice(before).filter(m => m.fnName === "setDictationActive").length, 0);
+    });
+    t("getActiveEditorId returns the new field's id", () => {
+      fromDragon({ fnName: "getActiveEditorId", id: 40, jsonData: "null\n", pageId: 61 });
+      assert.strictEqual(last().jsonData, '"odb-x2"');
+    });
+  }
+  t("getLineParagraphTerminators is answered locally, even without a field", () => {
+    fromDragon({ fnName: "getLineParagraphTerminators", id: 41, jsonData: "{\"id\":\"\"}\n", pageId: 54 });
+    assert.strictEqual(last().success, true);
+    assert.deepStrictEqual(JSON.parse(last().jsonData), { Line: "\r\n", Paragraph: "\r\n\r\n" });
+  });
+  runtimeListener({ type: "odb-editor-state", active: false, editorId: "odb-x2" }, tab(61, 7));
+  t("real blur: nothing sent immediately", () => assert.notStrictEqual(last().fnName, "setDictationActive"));
+  await new Promise(r => setTimeout(r, 450));
+  t("real blur: setDictationActive false after the delay", () => {
     assert.deepStrictEqual(last().data, { active: false, useNatText: false });
   });
-  t("editor call without editor fails cleanly", () => {
-    fromDragon({ fnName: "getChanges", id: 9, jsonData: "null\n", pageId: 61 });
-    assert.strictEqual(last().success, false);
+  fromDragon({ fnName: "getChanges", id: 9, jsonData: "null\n", pageId: 61 });
+  await new Promise(r => setTimeout(r, 400));
+  t("editor call without editor fails cleanly (after short retries)", () => {
+    const a = posted.filter(m => m.msgId === 9).pop();
+    assert.strictEqual(a.success, false);
   });
   t("unknown call answered with failure (Dragon never hangs)", () => {
     fromDragon({ fnName: "somethingNew", id: 10, jsonData: "null", pageId: 61 });
@@ -195,6 +217,7 @@ vm.runInContext(fs.readFileSync(SRC + "background.js", "utf8"), ctx);
     assert.strictEqual(last().jsonData, '"odb-rich"');
   });
   runtimeListener({ type: "odb-editor-state", active: false, editorId: "odb-rich" }, tab(61, 0));
+  await new Promise(r => setTimeout(r, 450));
   t("leaving rich editor -> setDictationActive false", () => {
     assert.deepStrictEqual(last().data, { active: false, useNatText: false });
   });
