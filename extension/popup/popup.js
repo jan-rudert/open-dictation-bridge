@@ -1,0 +1,28 @@
+"use strict";
+const STATES = { 1: ["gestoppt", "warn"], 2: ["kein Profil geladen", "warn"], 3: ["bereit", "ok"], 4: ["Fehler", "err"] };
+
+function set(id, text, cls) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = cls || "";
+}
+
+browser.runtime.sendMessage({ type: "odb-status" }).then(s => {
+  document.getElementById("version").textContent = "v" + s.version;
+  if (s.portError) set("conn", "Fehler: " + s.portError, "err");
+  else if (s.connected) set("conn", "verbunden", "ok");
+  else set("conn", "noch nicht verbunden (Webseite neu laden)", "warn");
+
+  const st = STATES[s.engine && s.engine.state];
+  if (st) {
+    const lang = s.engine.langId ? " · Sprache " + s.engine.langId : "";
+    set("engine", st[0] + lang, st[1]);
+  } else {
+    set("engine", "keine Rückmeldung", "warn");
+  }
+  set("pages", String(s.pages));
+
+  const text = s.log.join("\n");
+  document.getElementById("log").textContent = text || "(leer)";
+  document.getElementById("copy").onclick = () => navigator.clipboard.writeText(text);
+});

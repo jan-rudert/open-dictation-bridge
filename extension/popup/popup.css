@@ -1,0 +1,11 @@
+body { font: 13px/1.4 system-ui, sans-serif; width: 420px; margin: 10px 12px; color: #1d1d1f; }
+h1 { font-size: 15px; margin: 0 0 8px; }
+h1 span { font-weight: normal; color: #757575; font-size: 12px; }
+dl { display: grid; grid-template-columns: 130px 1fr; gap: 4px 8px; margin: 0 0 10px; }
+dt { color: #555; }
+dd { margin: 0; font-weight: 600; }
+.ok { color: #2e7d32; } .warn { color: #b26a00; } .err { color: #c62828; }
+.hint { color: #666; font-size: 12px; margin: 6px 0; }
+pre { font: 11px/1.35 Consolas, monospace; background: #f4f4f4; padding: 6px; max-height: 300px;
+      overflow: auto; white-space: pre-wrap; word-break: break-all; }
+button { margin: 4px 0; }

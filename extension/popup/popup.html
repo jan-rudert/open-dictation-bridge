@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Open Dictation Bridge <span id="version"></span></h1>
+  <dl>
+    <dt>Verbindung</dt><dd id="conn">…</dd>
+    <dt>Dragon</dt><dd id="engine">…</dd>
+    <dt>Angemeldete Tabs</dt><dd id="pages">…</dd>
+  </dl>
+  <details>
+    <summary>Protokoll (für Fehlersuche)</summary>
+    <p class="hint">Enthält keine diktierten Texte, nur Nachrichtentypen und Längen.</p>
+    <button id="copy">Protokoll kopieren</button>
+    <pre id="log"></pre>
+  </details>
+  <script src="popup.js"></script>
+</body>
+</html>
