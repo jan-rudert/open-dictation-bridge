@@ -20,7 +20,8 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 |---|---|
 | 0.1 | Text fields and text areas: dictate, "select …", correct, delete |
 | 0.2 | Click commands: "click …", "show links", "choose n", list box options |
-| 0.3 (planned) | Rich text editors (contenteditable) |
+| 0.3 | Simple dictation mode for rich editors; command list in popup |
+| 0.4 | Full Text Control in rich editors (contenteditable, e.g. Miro, webmail); hand-cursor targets; more realistic clicks |
 | later | Google Docs, Microsoft 365 web, Miro |
 
 Tested with Dragon Professional 16.00.200 and Firefox ESR 153 on Windows 11.

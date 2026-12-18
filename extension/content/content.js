@@ -52,8 +52,14 @@
 
   function findEditor() {
     const el = deepActiveElement();
-    if (el && ODB.plaintext.isSupported(el)) return { el, natText: false };
-    if (el && isRichEditor(el)) return { el, natText: true };
+    if (el && ODB.plaintext.isSupported(el)) return { el, natText: false, impl: ODB.plaintext };
+    if (el && ODB.richtext.isEditable(el)) {
+      const host = ODB.richtext.editingHost(el);
+      return ODB.richtext.supportsFullText(host)
+        ? { el: host, natText: false, impl: ODB.richtext }
+        : { el: host, natText: true, impl: null };
+    }
+    if (el && isRichEditor(el)) return { el, natText: true, impl: null };
     return null;
   }
 
@@ -117,7 +123,7 @@
       }
       return Promise.resolve({ error: "not available in simple dictation mode" });
     }
-    const fn = ODB.plaintext[msg.fn];
+    const fn = ed.impl[msg.fn];
     if (typeof fn !== "function") return Promise.resolve({ error: "unknown call " + msg.fn });
     try {
       return Promise.resolve({ result: fn(el, msg.args) });

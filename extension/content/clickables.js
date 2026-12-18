@@ -95,6 +95,22 @@
     return null;
   }
 
+  /**
+   * Elements that only show a hand cursor (custom buttons, colour swatches …).
+   * Only the outermost element of such a group counts, so a button with an icon inside
+   * is one target.
+   */
+  function isPointerTarget(el, win) {
+    let cs;
+    try { cs = win.getComputedStyle(el); } catch (e) { return false; }
+    if (cs.cursor !== "pointer") return false;
+    const p = el.parentElement;
+    if (p) {
+      try { if (win.getComputedStyle(p).cursor === "pointer") return false; } catch (e) { /* ignore */ }
+    }
+    return true;
+  }
+
   const TYPE_WORDS = {
     link: ["text link"],
     button: ["button"],
@@ -116,7 +132,7 @@
       add(el.getAttribute("name"));
     }
     if (kind === "checkbox" || kind === "radio") add(labelText(el));
-    if (kind === "link" || kind === "button") {
+    if (kind === "link" || kind === "button" || kind === "pointer") {
       add(textOf(el));
       if (el.tagName === "INPUT") add(el.value || el.getAttribute("alt"));
       add(imageAlt(el));
@@ -187,19 +203,27 @@
 
     const items = [];
     const seen = new Set();
-    for (const el of queryAllDeep(doc)) {
+    const candidates = queryAllDeep(doc);
+    const known = new Set(candidates);
+    // elements with a hand cursor that no selector found
+    let checked = 0;
+    for (const el of doc.querySelectorAll("div, span, li, svg, i, img, td")) {
+      if (candidates.length > MAX_ITEMS * 2 || ++checked > 6000) break;
+      if (known.has(el) || el.closest("a[href], button, [role=button], [role=link]")) continue;
+      if (isPointerTarget(el, win)) candidates.push(el);
+    }
+    for (const el of candidates) {
       if (items.length >= MAX_ITEMS) break;
       if (seen.has(el)) continue;
       seen.add(el);
-      const kind = kindOf(el);
+      const kind = kindOf(el) || (known.has(el) ? null : "pointer");
       if (!kind) continue;
       // skip elements nested inside another clickable of the same kind (e.g. span in a link)
       const outer = el.parentElement && el.parentElement.closest("a[href], button");
       if (outer && kind === "link" && el.tagName !== "A") continue;
       const r = visibleRect(el, win);
       if (!r) continue;
-      const names = namesFor(el, kind, strings);
-      if (!names.length) continue;
+      const names = namesFor(el, kind, strings);   // may be empty: then reachable via numbers only
       const localId = nextLocalId++;
       elementsById.set(localId, el);
       items.push({ localId, kind, names, x: sx + r.left, y: sy + r.top });
@@ -229,10 +253,26 @@
 
   function fire(el, type, init) {
     const win = el.ownerDocument.defaultView;
-    const Ctor = type.startsWith("pointer") && win.PointerEvent ? win.PointerEvent : win.MouseEvent;
-    el.dispatchEvent(new Ctor(type, Object.assign({
-      bubbles: true, cancelable: true, composed: true, view: win, button: 0
-    }, init)));
+    const isPointer = type.startsWith("pointer");
+    const Ctor = isPointer && win.PointerEvent ? win.PointerEvent : win.MouseEvent;
+    const base = { bubbles: true, cancelable: true, composed: true, view: win, button: 0, detail: 1 };
+    if (isPointer) Object.assign(base, { pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1 });
+    if (type === "mouseover" || type === "mouseenter" || type === "pointerover" || type === "pointerenter") base.detail = 0;
+    el.dispatchEvent(new Ctor(type, Object.assign(base, init)));
+  }
+
+  /** The innermost element at the centre of el (where a real click would land), if it belongs to el. */
+  function clickTargetIn(el, pos) {
+    const rootNode = el.getRootNode();
+    const hitRoot = typeof rootNode.elementFromPoint === "function" ? rootNode : el.ownerDocument;
+    let hit = null;
+    try { hit = hitRoot.elementFromPoint(pos.clientX, pos.clientY); } catch (e) { hit = null; }
+    while (hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint) {
+      const inner = hit.shadowRoot.elementFromPoint(pos.clientX, pos.clientY);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit && (el === hit || el.contains(hit)) ? hit : el;
   }
 
   /** Click like a user would: pointer + mouse events, focus, then click(). */
@@ -251,12 +291,15 @@
       return;
     }
 
-    fire(el, "pointerover", pos); fire(el, "mouseover", pos);
-    fire(el, "pointerdown", Object.assign({ buttons: 1 }, pos));
-    fire(el, "mousedown", Object.assign({ buttons: 1 }, pos));
+    const target = clickTargetIn(el, pos);
+    fire(target, "pointerover", pos); fire(target, "pointerenter", pos);
+    fire(target, "mouseover", pos); fire(target, "mouseenter", pos);
+    fire(target, "pointermove", pos); fire(target, "mousemove", pos);
+    fire(target, "pointerdown", Object.assign({ buttons: 1 }, pos));
+    fire(target, "mousedown", Object.assign({ buttons: 1 }, pos));
     if (typeof el.focus === "function") el.focus({ preventScroll: true });
-    fire(el, "pointerup", pos); fire(el, "mouseup", pos);
-    el.click();
+    fire(target, "pointerup", pos); fire(target, "mouseup", pos);
+    fire(target, "click", pos);
   }
 
   function selectOption(opt) {
