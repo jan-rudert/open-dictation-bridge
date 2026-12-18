@@ -1,0 +1,336 @@
+/*
+ * Open Dictation Bridge – clickable elements ("klick …", "Links anzeigen", "nimm n")
+ * Collects visible clickable elements in this frame, names them, clicks them and
+ * draws the number labels used for disambiguation.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+"use strict";
+
+(function (root) {
+  const ODB = root.ODB = root.ODB || {};
+  if (ODB.clickables) return;
+
+  const MAX_ITEMS = 1500;
+  const MAX_WORDS = 10;
+  const TEXT_INPUT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
+
+  const SELECTOR = [
+    "a[href]", "area[href]", "button", "summary", "select", "textarea",
+    "input:not([type=hidden])",
+    "[role=button]", "[role=link]", "[role=tab]", "[role=menuitem]", "[role=menuitemcheckbox]",
+    "[role=menuitemradio]", "[role=checkbox]", "[role=radio]", "[role=switch]", "[role=option]",
+    "[role=treeitem]", "[role=combobox]", "[role=textbox]",
+    "[onclick]", "[contenteditable=''], [contenteditable=true]"
+  ].join(",");
+
+  /** localId -> element, rebuilt on every collect() */
+  let elementsById = new Map();
+  let nextLocalId = 1;
+
+  // ---------------------------------------------------------------------------
+  // Names
+
+  /** Reduce a label to something Dragon can say: letters, digits, space, "." and "@". */
+  function safePhrase(raw) {
+    if (!raw) return "";
+    let t = String(raw)
+      .replace(/ & /g, " und ")
+      .replace(/[\u00A0\s]+/g, " ")
+      .replace(/[-|_\[\]\/\\:;,!?()"'«»„“”‚‘’…•·+*=<>#~^]/g, " ")
+      .replace(/[^\p{L}\p{N} .@]/gu, "")
+      .replace(/ +/g, " ")
+      .trim();
+    const words = t.split(" ");
+    if (words.length > MAX_WORDS) t = words.slice(0, MAX_WORDS).join(" ");
+    return t;
+  }
+
+  function textOf(el) {
+    if (!el) return "";
+    // innerText respects CSS visibility; textContent as fallback for detached / SVG nodes
+    const t = (typeof el.innerText === "string" ? el.innerText : el.textContent) || "";
+    return t.length > 300 ? t.slice(0, 300) : t;
+  }
+
+  function labelledByText(el) {
+    const ids = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
+    const doc = el.ownerDocument;
+    return ids.map(id => { const n = doc.getElementById(id); return n ? n.textContent : ""; }).join(" ");
+  }
+
+  function labelText(el) {
+    const parts = [];
+    if (el.labels) for (const l of el.labels) parts.push(textOf(l));
+    return parts.join(" ");
+  }
+
+  function imageAlt(el) {
+    const img = el.querySelector && el.querySelector("img[alt], svg[aria-label]");
+    if (!img) return "";
+    return img.getAttribute("alt") || img.getAttribute("aria-label") || "";
+  }
+
+  /** Determine the kind of clickable, or null if the element should be skipped. */
+  function kindOf(el) {
+    const tag = el.tagName;
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    if (tag === "INPUT") {
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      if (type === "checkbox" || role === "switch") return "checkbox";
+      if (type === "radio") return "radio";
+      if (["button", "submit", "reset", "image"].includes(type)) return "button";
+      if (TEXT_INPUT_TYPES.has(type)) return el.readOnly || el.disabled ? null : "editor";
+      return null; // range, color, file …
+    }
+    if (tag === "TEXTAREA") return el.readOnly || el.disabled ? null : "editor";
+    if (tag === "SELECT") return el.disabled ? null : "listbox";
+    if (tag === "BUTTON" || tag === "SUMMARY") return el.disabled ? null : "button";
+    if (role === "button") return "button";
+    if (role === "checkbox" || role === "switch" || role === "menuitemcheckbox") return "checkbox";
+    if (role === "radio" || role === "menuitemradio") return "radio";
+    if (role === "textbox" || role === "combobox" || el.isContentEditable) return "editor";
+    if (tag === "A" || tag === "AREA" || role) return "link";
+    if (el.hasAttribute("onclick")) return "link";
+    return null;
+  }
+
+  const TYPE_WORDS = {
+    link: ["text link"],
+    button: ["button"],
+    checkbox: ["check box"],
+    radio: ["radio button"],
+    listbox: ["list box"],
+    editor: ["edit box", "text field", "type text"]
+  };
+
+  function namesFor(el, kind, strings) {
+    const raw = [];
+    const add = s => { if (s) raw.push(s); };
+
+    add(el.getAttribute("aria-label"));
+    add(labelledByText(el));
+    if (kind === "editor" || kind === "listbox" || kind === "checkbox" || kind === "radio") {
+      add(labelText(el));
+      add(el.getAttribute("placeholder"));
+      add(el.getAttribute("name"));
+    }
+    if (kind === "checkbox" || kind === "radio") add(labelText(el));
+    if (kind === "link" || kind === "button") {
+      add(textOf(el));
+      if (el.tagName === "INPUT") add(el.value || el.getAttribute("alt"));
+      add(imageAlt(el));
+    }
+    if (el.tagName === "AREA") add(el.getAttribute("alt"));
+    add(el.getAttribute("title"));
+
+    const names = [];
+    for (const key of TYPE_WORDS[kind] || []) names.push(strings[key] || key);
+    for (const r of raw) {
+      const p = safePhrase(r);
+      if (p && !names.some(n => n.toLowerCase() === p.toLowerCase())) names.push(p);
+    }
+    return names.filter(Boolean);   // type words stay as Dragon sent them (e.g. "Text-Link")
+  }
+
+  // ---------------------------------------------------------------------------
+  // Visibility
+
+  function visibleRect(el, win) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return null;
+    const vw = win.innerWidth, vh = win.innerHeight;
+    const left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+    const right = Math.min(r.right, vw), bottom = Math.min(r.bottom, vh);
+    if (right - left < 2 || bottom - top < 2) return null; // outside viewport
+    const cs = win.getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.visibility === "collapse" || parseFloat(cs.opacity) === 0) return null;
+    // Is the element (or one of its children) actually on top at its centre?
+    const cx = (left + right) / 2, cy = (top + bottom) / 2;
+    const rootNode = el.getRootNode();
+    const hitRoot = typeof rootNode.elementFromPoint === "function" ? rootNode : el.ownerDocument;
+    const hit = hitRoot.elementFromPoint(cx, cy);
+    if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+      // labels / custom checkboxes often cover the real input: accept if hit is its label
+      if (!(el.labels && Array.from(el.labels).some(l => l.contains(hit)))) return null;
+    }
+    return r;
+  }
+
+  /** All matching elements, including inside open shadow roots. */
+  function queryAllDeep(doc) {
+    const out = [];
+    const visit = root => {
+      for (const el of root.querySelectorAll(SELECTOR)) out.push(el);
+      for (const host of root.querySelectorAll("*")) {
+        if (host.shadowRoot) visit(host.shadowRoot);
+      }
+    };
+    visit(doc);
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public API
+
+  /**
+   * Scan the frame. Returns items with screen coordinates (CSS px) so the
+   * background script can sort across frames without knowing frame offsets.
+   */
+  function collect(strings, doc) {
+    doc = doc || root.document;
+    const win = doc.defaultView;
+    strings = strings || {};
+    elementsById = new Map();
+    const sx = typeof win.mozInnerScreenX === "number" ? win.mozInnerScreenX : 0;
+    const sy = typeof win.mozInnerScreenY === "number" ? win.mozInnerScreenY : 0;
+
+    const items = [];
+    const seen = new Set();
+    for (const el of queryAllDeep(doc)) {
+      if (items.length >= MAX_ITEMS) break;
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const kind = kindOf(el);
+      if (!kind) continue;
+      // skip elements nested inside another clickable of the same kind (e.g. span in a link)
+      const outer = el.parentElement && el.parentElement.closest("a[href], button");
+      if (outer && kind === "link" && el.tagName !== "A") continue;
+      const r = visibleRect(el, win);
+      if (!r) continue;
+      const names = namesFor(el, kind, strings);
+      if (!names.length) continue;
+      const localId = nextLocalId++;
+      elementsById.set(localId, el);
+      items.push({ localId, kind, names, x: sx + r.left, y: sy + r.top });
+    }
+
+    // Options of a focused list box: "nimm <option>"
+    const options = [];
+    const active = deepActiveElement(doc);
+    if (active && active.tagName === "SELECT" && !active.disabled) {
+      for (const opt of active.options) {
+        const p = safePhrase(opt.text);
+        if (!p || opt.disabled) continue;
+        const localId = nextLocalId++;
+        elementsById.set(localId, opt);
+        options.push({ localId, name: p });
+      }
+    }
+
+    return { items, options, screenX: sx, screenY: sy };
+  }
+
+  function deepActiveElement(doc) {
+    let el = doc.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  }
+
+  function fire(el, type, init) {
+    const win = el.ownerDocument.defaultView;
+    const Ctor = type.startsWith("pointer") && win.PointerEvent ? win.PointerEvent : win.MouseEvent;
+    el.dispatchEvent(new Ctor(type, Object.assign({
+      bubbles: true, cancelable: true, composed: true, view: win, button: 0
+    }, init)));
+  }
+
+  /** Click like a user would: pointer + mouse events, focus, then click(). */
+  function clickElement(el) {
+    const r = el.getBoundingClientRect();
+    const pos = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    const kind = kindOf(el);
+
+    if (kind === "editor" || kind === "listbox") {
+      el.focus();
+      if (kind === "editor" && typeof el.setSelectionRange === "function") {
+        try { const n = el.value.length; el.setSelectionRange(n, n); } catch (e) { /* email/number */ }
+      }
+      fire(el, "mousedown", pos); fire(el, "mouseup", pos);
+      if (kind === "editor") fire(el, "click", pos);
+      return;
+    }
+
+    fire(el, "pointerover", pos); fire(el, "mouseover", pos);
+    fire(el, "pointerdown", Object.assign({ buttons: 1 }, pos));
+    fire(el, "mousedown", Object.assign({ buttons: 1 }, pos));
+    if (typeof el.focus === "function") el.focus({ preventScroll: true });
+    fire(el, "pointerup", pos); fire(el, "mouseup", pos);
+    el.click();
+  }
+
+  function selectOption(opt) {
+    const sel = opt.closest("select");
+    if (!sel) return;
+    sel.value = opt.value;
+    opt.selected = true;
+    sel.dispatchEvent(new Event("input", { bubbles: true }));
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  /** Execute a click for an id from the last collect(). */
+  function invoke(localId, handleClick) {
+    const el = elementsById.get(localId);
+    if (!el || !el.isConnected) return { error: "element gone" };
+    if (el.tagName === "OPTION") {
+      selectOption(el);
+      return { result: null };
+    }
+    if (!handleClick) {
+      const win = el.ownerDocument.defaultView;
+      const r = el.getBoundingClientRect();
+      return {
+        result: null,
+        screen: {
+          x: (win.mozInnerScreenX || 0) + r.left + Math.min(10, r.width / 2),
+          y: (win.mozInnerScreenY || 0) + r.top + Math.min(10, r.height / 2)
+        }
+      };
+    }
+    clickElement(el);
+    return { result: null };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Number labels
+
+  let overlayHost = null;
+
+  function clearNumbers() {
+    if (overlayHost) overlayHost.remove();
+    overlayHost = null;
+  }
+
+  function showNumbers(labels, doc) {
+    doc = doc || root.document;
+    clearNumbers();
+    if (!labels || !labels.length) return;
+    const win = doc.defaultView;
+    overlayHost = doc.createElement("odb-numbers");
+    overlayHost.style.cssText = "all: initial; position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;";
+    const shadow = overlayHost.attachShadow({ mode: "closed" });
+    const style = doc.createElement("style");
+    style.textContent = ".n{position:absolute;font:bold 13px/1 Arial,sans-serif;color:#000;" +
+      "background:#ffeb3b;border:1px solid #000;border-radius:3px;padding:2px 4px;" +
+      "box-shadow:0 1px 2px rgba(0,0,0,.4);white-space:nowrap}";
+    shadow.appendChild(style);
+    for (const { localId, num } of labels) {
+      const el = elementsById.get(localId);
+      if (!el || !el.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      const tag = doc.createElement("div");
+      tag.className = "n";
+      tag.textContent = String(num);
+      tag.style.left = Math.max(0, r.left + win.scrollX - 4) + "px";
+      tag.style.top = Math.max(0, r.top + win.scrollY - 4) + "px";
+      shadow.appendChild(tag);
+    }
+    doc.documentElement.appendChild(overlayHost);
+  }
+
+  ODB.clickables = {
+    collect, invoke, showNumbers, clearNumbers,
+    hasNumbers: () => !!overlayHost,
+    _safePhrase: safePhrase
+  };
+})(typeof window !== "undefined" ? window : globalThis);

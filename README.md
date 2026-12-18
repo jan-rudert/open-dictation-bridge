@@ -19,7 +19,7 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 | Version | Scope |
 |---|---|
 | 0.1 | Text fields and text areas: dictate, "select …", correct, delete |
-| 0.2 (planned) | Click commands: "click …", "show links", "choose n" |
+| 0.2 | Click commands: "click …", "show links", "choose n", list box options |
 | 0.3 (planned) | Rich text editors (contenteditable) |
 | later | Google Docs, Microsoft 365 web, Miro |
 

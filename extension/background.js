@@ -13,8 +13,20 @@ const VERSION = browser.runtime.getManifest().version;
 const ENGINE = { STOPPED: 1, NO_PROFILE: 2, READY: 3, ERROR: 4 };
 const RECONNECT_DELAY_MS = 3000;
 const EDITOR_CALLS = new Set(["getChanges", "makeChanges", "getCharacterRectangle", "getLineParagraphTerminators"]);
+const FRAME_TIMEOUT_MS = 500;
+// Command ids: built-ins below 1000, page elements from 1000 upwards
+const CMD_SHOW_LINKS = 100;
+const CMD_CANCEL = 101;
+const CMD_CHOOSE_BASE = 200;   // "nimm n" = 200 + n
+const MAX_NUMBERS = 700;
+const DEFAULT_STRINGS = {
+  "button": "button", "cancel": "cancel", "check box": "check box", "choose %1": "choose %1",
+  "click %1": "click %1", "edit box": "edit box", "image": "image", "list box": "list box",
+  "radio button": "radio button", "show links": "show links", "text field": "text field",
+  "text link": "text link", "type text": "type text"
+};
 
-/** tabId -> { url, dpr, editorFrameId, editorId } */
+/** tabId -> page state, see getPage() */
 const pages = new Map();
 /** windowId -> active tabId */
 const activeTabByWindow = new Map();
@@ -24,6 +36,8 @@ let port = null;
 let portError = null;
 let reconnectTimer = null;
 let engine = { state: null, langId: null, appVersion: null };
+let strings = Object.assign({}, DEFAULT_STRINGS);
+let nextCommandId = 1000;
 
 // ---------------------------------------------------------------------------
 // Logging (never logs field contents, only sizes)
@@ -140,7 +154,15 @@ function respond(hostMsg, success, result) {
 function getPage(tabId) {
   let page = pages.get(tabId);
   if (!page) {
-    page = { url: "", dpr: 1, editorFrameId: null, editorId: "" };
+    page = {
+      url: "", dpr: 1,
+      editorFrameId: null, editorId: "",
+      frames: new Set([0]),
+      topScreen: { x: 0, y: 0 },
+      commands: null,          // { byId: Map(id -> targetKey), targets: Map(key -> target), triggers: [] }
+      syncedEditorId: null,    // skip re-scanning while dictating into the same field
+      numbers: new Map()       // shown number -> targetKey
+    };
     pages.set(tabId, page);
   }
   return page;
@@ -189,6 +211,7 @@ function onHostMessage(msg) {
       try {
         const d = JSON.parse(msg.jsonData);
         engine = { state: d.engineState, langId: d.langId, appVersion: d.appVersion };
+        strings = Object.assign({}, DEFAULT_STRINGS, d.strings || {});
       } catch (e) {
         log("bad engineStateChanged payload");
       }
@@ -200,12 +223,18 @@ function onHostMessage(msg) {
     case "getActiveEditorId":
       return respond(msg, true, page && page.editorId ? page.editorId : "");
     case "sync":
-      return respond(msg, true, null);
+      return syncPage(tabId).then(() => respond(msg, true, null),
+                                  e => { log("sync failed:", String(e)); respond(msg, true, null); });
     case "getCommands":
-      return respond(msg, true, []); // clickables: v0.2
+      return respond(msg, true,
+        page && page.commands && !isSuspended(tabId) ? page.commands.triggers : []);
     case "invokeCommand":
-      return respond(msg, true, null);
+      return invokeCommand(msg, page).catch(e => {
+        log("invokeCommand failed:", String(e));
+        respond(msg, true, null);
+      });
     case "cancelDisambiguation":
+      if (page) clearNumbers(tabId, page);
       return;
     case "getExtensionVersion":
       return respond(msg, true, { version: VERSION });
@@ -237,6 +266,167 @@ function forwardToEditor(msg, page) {
       respond(msg, true, res.result);
     })
     .catch(e => respond(msg, false, String(e && e.message || e)));
+}
+
+// ---------------------------------------------------------------------------
+// Click commands
+
+function formatString(fmt, arg) {
+  return String(fmt).replace("%1", arg);
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+}
+
+function sendToFrame(tabId, frameId, msg) {
+  return browser.tabs.sendMessage(tabId, msg, { frameId });
+}
+
+/** Re-scan clickables in all frames of the tab and rebuild the trigger list. */
+async function syncPage(tabId) {
+  const page = pages.get(tabId);
+  if (!page || isSuspended(tabId)) return;
+  if (page.numbers.size) return;                       // numbers refer to the current scan
+  if (page.editorId && page.syncedEditorId === page.editorId && page.commands) return;
+
+  const frameIds = Array.from(page.frames);
+  const results = await Promise.all(frameIds.map(fid =>
+    withTimeout(sendToFrame(tabId, fid, { type: "odb-collect", strings }), FRAME_TIMEOUT_MS)
+      .then(res => ({ fid, res }))
+      .catch(e => {
+        if (!/timeout/.test(String(e))) page.frames.delete(fid);  // frame is gone
+        return { fid, res: null };
+      })));
+
+  const byId = new Map();
+  const targets = new Map();
+  const triggers = [];
+  const chooseFmt = strings["choose %1"];
+
+  for (const { fid, res } of results) {
+    if (!res) continue;
+    if (fid === 0) page.topScreen = { x: res.screenX || 0, y: res.screenY || 0 };
+    for (const item of res.items || []) {
+      const key = fid + ":" + item.localId;
+      targets.set(key, { frameId: fid, localId: item.localId, x: item.x, y: item.y });
+      for (const name of item.names) {
+        const id = nextCommandId++;
+        byId.set(id, key);
+        triggers.push({ id, trigger: name, isFullText: true });
+      }
+    }
+    for (const opt of res.options || []) {
+      const key = fid + ":" + opt.localId;
+      targets.set(key, { frameId: fid, localId: opt.localId, x: 0, y: 0, option: true });
+      const id = nextCommandId++;
+      byId.set(id, key);
+      triggers.push({ id, trigger: formatString(chooseFmt, opt.name), isFullText: false });
+    }
+  }
+  if (nextCommandId > 1e9) nextCommandId = 1000;
+
+  triggers.push({ id: CMD_SHOW_LINKS, trigger: strings["show links"], isFullText: false });
+  page.commands = { byId, targets, triggers };
+  page.syncedEditorId = page.editorId;
+  log("synced", targets.size, "clickables,", triggers.length, "triggers");
+}
+
+/** Add / remove the "nimm n" and cancel triggers. */
+function setNumberTriggers(page) {
+  if (!page.commands) return;
+  const base = page.commands.triggers.filter(t => !(t.id === CMD_CANCEL || (t.id > CMD_CHOOSE_BASE && t.id < 1000)));
+  if (page.numbers.size) {
+    for (const num of page.numbers.keys()) {
+      base.push({ id: CMD_CHOOSE_BASE + num, trigger: formatString(strings["choose %1"], num), isFullText: false });
+    }
+    base.push({ id: CMD_CANCEL, trigger: strings["cancel"], isFullText: false });
+  }
+  page.commands.triggers = base;
+}
+
+function showNumbers(tabId, page, keys) {
+  clearNumbers(tabId, page);
+  const list = keys.map(k => ({ key: k, t: page.commands.targets.get(k) }))
+    .filter(e => e.t && !e.t.option)
+    .sort((a, b) => (Math.abs(a.t.y - b.t.y) > 8 ? a.t.y - b.t.y : a.t.x - b.t.x))
+    .slice(0, MAX_NUMBERS);
+  const labelsByFrame = new Map();
+  list.forEach((e, i) => {
+    const num = i + 1;
+    page.numbers.set(num, e.key);
+    if (!labelsByFrame.has(e.t.frameId)) labelsByFrame.set(e.t.frameId, []);
+    labelsByFrame.get(e.t.frameId).push({ localId: e.t.localId, num });
+  });
+  for (const [fid, labels] of labelsByFrame) {
+    sendToFrame(tabId, fid, { type: "odb-show-numbers", labels }).catch(() => {});
+  }
+  setNumberTriggers(page);
+  log("showing", page.numbers.size, "numbers");
+}
+
+function clearNumbers(tabId, page) {
+  if (!page.numbers.size) return;
+  page.numbers.clear();
+  for (const fid of page.frames) {
+    sendToFrame(tabId, fid, { type: "odb-clear-numbers" }).catch(() => {});
+  }
+  setNumberTriggers(page);
+}
+
+async function clickTarget(msg, tabId, page, key, handleClick) {
+  const t = page.commands && page.commands.targets.get(key);
+  if (!t) return respond(msg, true, null);
+  const res = await sendToFrame(tabId, t.frameId, { type: "odb-click", localId: t.localId, handleClick });
+  page.syncedEditorId = null;  // page may have changed: re-scan on next utterance
+  if (!handleClick && res && res.screen) {
+    return respond(msg, true, {
+      left: Math.round(res.screen.x - page.topScreen.x),
+      top: Math.round(res.screen.y - page.topScreen.y)
+    });
+  }
+  respond(msg, true, null);
+  if (handleClick) request(tabId, "onUserInteraction", { jsonData: JSON.stringify({ type: "invoked_click" }) });
+}
+
+async function invokeCommand(msg, page) {
+  const tabId = msg.pageId;
+  if (!page || !page.commands) return respond(msg, true, null);
+  let args = {};
+  try { args = JSON.parse(msg.jsonData) || {}; } catch (e) { /* ignore */ }
+  const ids = Array.isArray(args.ids) ? args.ids : (args.id !== undefined ? [args.id] : []);
+  const handleClick = args.handleClick !== false;
+
+  // built-in commands take precedence
+  for (const id of ids) {
+    if (id === CMD_SHOW_LINKS) {
+      const all = Array.from(page.commands.targets.keys());
+      showNumbers(tabId, page, all);
+      return respond(msg, true, null);
+    }
+    if (id === CMD_CANCEL) {
+      clearNumbers(tabId, page);
+      return respond(msg, true, null);
+    }
+    if (id > CMD_CHOOSE_BASE && id < 1000) {
+      const key = page.numbers.get(id - CMD_CHOOSE_BASE);
+      clearNumbers(tabId, page);
+      return key ? clickTarget(msg, tabId, page, key, handleClick) : respond(msg, true, null);
+    }
+  }
+
+  const keys = [];
+  for (const id of ids) {
+    const key = page.commands.byId.get(id);
+    if (key && !keys.includes(key)) keys.push(key);
+  }
+  if (keys.length === 0) return respond(msg, true, null);
+  if (keys.length === 1) {
+    clearNumbers(tabId, page);
+    return clickTarget(msg, tabId, page, keys[0], handleClick);
+  }
+  showNumbers(tabId, page, keys);
+  respond(msg, true, null);
 }
 
 // ---------------------------------------------------------------------------
@@ -277,6 +467,19 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     case "odb-bye":            // top frame unloading
       disconnectPage(tabId);
       return;
+    case "odb-frame-hello":
+      getPage(tabId).frames.add(frameId);
+      return;
+    case "odb-frame-bye": {
+      const page = pages.get(tabId);
+      if (page && frameId !== 0) page.frames.delete(frameId);
+      return;
+    }
+    case "odb-user-interaction": {
+      const page = pages.get(tabId);
+      if (page) clearNumbers(tabId, page);
+      return;
+    }
     case "odb-editor-state": {
       const page = getPage(tabId);
       if (msg.active) {

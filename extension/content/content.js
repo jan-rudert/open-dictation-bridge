@@ -73,9 +73,22 @@
     blurTimer = setTimeout(refresh, 60);
   }, true);
 
-  // Dragon's editing calls, routed here by the background script
+  // Messages from the background script
   browser.runtime.onMessage.addListener(msg => {
-    if (!msg || msg.type !== "odb-editor") return;
+    if (!msg) return;
+    switch (msg.type) {
+      case "odb-collect":
+        return Promise.resolve(ODB.clickables.collect(msg.strings));
+      case "odb-click":
+        return Promise.resolve(ODB.clickables.invoke(msg.localId, msg.handleClick));
+      case "odb-show-numbers":
+        ODB.clickables.showNumbers(msg.labels);
+        return Promise.resolve(true);
+      case "odb-clear-numbers":
+        ODB.clickables.clearNumbers();
+        return Promise.resolve(true);
+    }
+    if (msg.type !== "odb-editor") return;
     const el = findEditor();
     if (!el || editorIdFor(el) !== msg.editorId) {
       return Promise.resolve({ error: "editor no longer focused" });
@@ -88,6 +101,18 @@
       return Promise.resolve({ error: String(e && e.message || e) });
     }
   });
+
+  // Any real mouse / keyboard action cancels shown numbers
+  const userInteraction = ev => {
+    if (ev.isTrusted && ODB.clickables.hasNumbers()) send({ type: "odb-user-interaction" });
+  };
+  document.addEventListener("mousedown", userInteraction, true);
+  document.addEventListener("keydown", userInteraction, true);
+
+  // Every frame registers itself so the background script can scan all frames
+  send({ type: "odb-frame-hello" });
+  window.addEventListener("pagehide", () => send({ type: "odb-frame-bye" }));
+  window.addEventListener("pageshow", ev => { if (ev.persisted) send({ type: "odb-frame-hello" }); });
 
   if (isTop) {
     const hello = () => send({ type: "odb-hello", url: location.href, dpr: window.devicePixelRatio || 1 });

@@ -1,0 +1,7 @@
+# local analysis material - never commit vendor files
+recon/
+probe/
+probe2/
+*.xpi
+web-ext-artifacts/
+node_modules/

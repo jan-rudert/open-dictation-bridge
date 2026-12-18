@@ -86,8 +86,35 @@ active editor and is not suspended.
 `left/top` relative to the frame's viewport × `devicePixelRatio`;
 `leftOffset/topOffset` = `mozInnerScreenX/Y × devicePixelRatio` (screen position of that viewport).
 
-## 6. Clickables (planned, v0.2)
+## 6. Clickables (click commands)
 
-Each page frame collects visible clickable elements and their command strings
-(`"klick <label>"`). They are merged into triggers; Dragon sends back the trigger ids
-in `invokeCommand`. "Links anzeigen" / "nimm <n>" use numbered overlays.
+On Windows the host does the phrase matching itself; the extension only supplies a flat
+list of triggers in `getCommands`:
+
+```
+{ "id": <number>, "trigger": "<phrase>", "isFullText": <bool> }
+```
+
+- **Clickable elements** (links, buttons, check boxes, radio buttons, list boxes, text
+  fields …) are reported with `isFullText: true`, one trigger per name the element can be
+  called by: its visible text, `aria-label`, `<label>`, `title`, `alt`, `value`, plus a
+  generic type word taken from `strings` (`"button"` → "Schaltfläche", `"text link"` →
+  "Text-Link", `"image"` → "Bild", `"check box"`, `"radio button"`, `"list box"`,
+  `"edit box"`/`"text field"`/`"type text"`). The phrase is *not* prefixed with
+  "klick" – Dragon adds the `"click %1"` form and allows partial phrases itself.
+  Phrases are reduced to letters, digits, spaces, `.` and `@`.
+- **Built-in commands** use `isFullText: false` and the localized string verbatim:
+  `"show links"` → "Links anzeigen"; while numbers are shown, `"choose %1"` → "nimm 1",
+  "nimm 2" … and `"cancel"` → "{abbrechen|Nummerierung ausblenden}" (Dragon list syntax).
+- When a list box (`<select>`) has focus, each option is offered as "nimm <option text>".
+
+`invokeCommand` delivers the ids of **all** triggers that matched the utterance:
+- one element → click it, answer `null`;
+- several elements (e.g. "klick Schaltfläche") → show numbers next to them, answer `null`;
+  the next `getCommands` then contains the "nimm n" triggers;
+- `handleClick: false` → do not click, answer `{left, top}` of the element relative to the
+  top window's viewport (CSS px) so Dragon can click itself.
+
+`sync` precedes every `getCommands`; the page re-scans visible clickables at that point.
+While the user is dictating into the same text field, re-scanning can be skipped.
+Pages that are suspended (background tabs) answer an empty command list.
