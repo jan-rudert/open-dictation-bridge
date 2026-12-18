@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Open Dictation Bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Full Text Control for Dragon NaturallySpeaking in Firefox. Independent open-source project, not affiliated with Nuance or Microsoft.",
   "author": "Jan Rudert",
   "homepage_url": "https://github.com/jan-rudert/open-dictation-bridge",

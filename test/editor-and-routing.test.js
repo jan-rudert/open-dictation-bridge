@@ -185,6 +185,19 @@ vm.runInContext(fs.readFileSync(SRC + "background.js", "utf8"), ctx);
     fromDragon({ fnName: "getCommands", id: 11, jsonData: "null\n", pageId: 61 });
     assert.strictEqual(last().jsonData, "[]");
   });
+  runtimeListener({ type: "odb-editor-state", active: true, editorId: "odb-rich", natText: true }, tab(61, 0));
+  t("rich editor -> setDictationActive with useNatText true", () => {
+    const m = posted.filter(x => x.fnName === "setDictationActive").pop();
+    assert.deepStrictEqual(m.data, { active: true, useNatText: true });
+  });
+  t("getActiveEditorId returns the rich editor id", () => {
+    fromDragon({ fnName: "getActiveEditorId", id: 30, jsonData: "null\n", pageId: 61 });
+    assert.strictEqual(last().jsonData, '"odb-rich"');
+  });
+  runtimeListener({ type: "odb-editor-state", active: false, editorId: "odb-rich" }, tab(61, 0));
+  t("leaving rich editor -> setDictationActive false", () => {
+    assert.deepStrictEqual(last().data, { active: false, useNatText: false });
+  });
   runtimeListener({ type: "odb-bye" }, tab(54));
   t("page unload -> disconnect", () => assert.strictEqual(last().fnName, "disconnect"));
   console.log(`\n${pass} tests passed`);

@@ -14,6 +14,7 @@
   const isTop = window.top === window.self;
   const editorIds = new WeakMap();
   let current = null;       // element currently reported as active editor
+  let currentNatText = false;
   let blurTimer = null;
 
   function send(msg) {
@@ -36,17 +37,32 @@
     return el;
   }
 
+  /**
+   * Rich editors (contenteditable: Miro, webmail, Google Docs' input frame, Word Online …)
+   * are not under Full Text Control yet. For them Dragon is switched to its simple
+   * dictation mode ("NatText"), as the vendor extension does.
+   */
+  function isRichEditor(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.isContentEditable) return true;
+    if (document.designMode === "on") return true;
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    return role === "textbox" && !el.readOnly;
+  }
+
   function findEditor() {
     const el = deepActiveElement();
-    if (el && ODB.plaintext.isSupported(el)) return el;
+    if (el && ODB.plaintext.isSupported(el)) return { el, natText: false };
+    if (el && isRichEditor(el)) return { el, natText: true };
     return null;
   }
 
-  function activate(el) {
-    if (current === el) return;
+  function activate(el, natText) {
+    if (current === el && currentNatText === natText) return;
     if (current) deactivate();
     current = el;
-    send({ type: "odb-editor-state", active: true, editorId: editorIdFor(el) });
+    currentNatText = natText;
+    send({ type: "odb-editor-state", active: true, editorId: editorIdFor(el), natText });
   }
 
   function deactivate() {
@@ -57,8 +73,8 @@
   }
 
   function refresh() {
-    const el = findEditor();
-    if (el) activate(el);
+    const ed = findEditor();
+    if (ed) activate(ed.el, ed.natText);
     else deactivate();
   }
 
@@ -89,9 +105,17 @@
         return Promise.resolve(true);
     }
     if (msg.type !== "odb-editor") return;
-    const el = findEditor();
-    if (!el || editorIdFor(el) !== msg.editorId) {
+    const ed = findEditor();
+    if (!ed || editorIdFor(ed.el) !== msg.editorId) {
       return Promise.resolve({ error: "editor no longer focused" });
+    }
+    const el = ed.el;
+    if (ed.natText) {
+      // simple dictation mode: Dragon types itself; only line ends are answered
+      if (msg.fn === "getLineParagraphTerminators") {
+        return Promise.resolve({ result: ODB.plaintext.getLineParagraphTerminators() });
+      }
+      return Promise.resolve({ error: "not available in simple dictation mode" });
     }
     const fn = ODB.plaintext[msg.fn];
     if (typeof fn !== "function") return Promise.resolve({ error: "unknown call " + msg.fn });

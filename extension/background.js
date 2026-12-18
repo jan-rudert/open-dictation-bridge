@@ -173,7 +173,7 @@ function connectPage(tabId) {
   request(tabId, "connect", JSON.stringify({ devicePixelRatio: page.dpr }));
   request(tabId, "setSuspendState", { suspended: isSuspended(tabId) });
   if (page.editorId) {
-    request(tabId, "setDictationActive", { active: true, useNatText: false });
+    request(tabId, "setDictationActive", { active: true, useNatText: !!page.editorNatText });
     request(tabId, "setActiveURL", { url: page.url });
   }
 }
@@ -394,6 +394,7 @@ async function invokeCommand(msg, page) {
   if (!page || !page.commands) return respond(msg, true, null);
   let args = {};
   try { args = JSON.parse(msg.jsonData) || {}; } catch (e) { /* ignore */ }
+  log("command:", JSON.stringify(args.recognizedText || ""), "ids", (args.ids || []).length);
   const ids = Array.isArray(args.ids) ? args.ids : (args.id !== undefined ? [args.id] : []);
   const handleClick = args.handleClick !== false;
 
@@ -447,6 +448,14 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       debugEnabled
     });
   }
+  if (msg.type === "odb-commands") {
+    const page = pages.get(msg.tabId);
+    const names = page && page.commands ? page.commands.triggers.map(t => t.trigger) : [];
+    return Promise.resolve({
+      names: Array.from(new Set(names)).sort((a, b) => a.localeCompare(b, "de")),
+      editor: page && page.editorId ? (page.editorNatText ? "einfacher Diktiermodus" : "Full Text Control") : "kein Textfeld aktiv"
+    });
+  }
   if (msg.type === "odb-set-debug") {
     debugEnabled = !!msg.enabled;
     return Promise.resolve(true);
@@ -486,13 +495,15 @@ browser.runtime.onMessage.addListener((msg, sender) => {
         if (page.editorFrameId === frameId && page.editorId === msg.editorId) return;
         page.editorFrameId = frameId;
         page.editorId = msg.editorId;
+        page.editorNatText = !!msg.natText;
         page.url = sender.tab.url || page.url;
-        request(tabId, "setDictationActive", { active: true, useNatText: false });
+        request(tabId, "setDictationActive", { active: true, useNatText: page.editorNatText });
         request(tabId, "setActiveURL", { url: sender.url || page.url });
         request(tabId, "onUserInteraction", { jsonData: JSON.stringify({ type: "activateEditor" }) });
       } else if (page.editorFrameId === frameId && page.editorId === msg.editorId) {
         page.editorFrameId = null;
         page.editorId = "";
+        page.editorNatText = false;
         request(tabId, "setDictationActive", { active: false, useNatText: false });
       }
       return;

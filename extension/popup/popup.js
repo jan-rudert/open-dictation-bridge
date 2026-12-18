@@ -26,3 +26,14 @@ browser.runtime.sendMessage({ type: "odb-status" }).then(s => {
   document.getElementById("log").textContent = text || "(leer)";
   document.getElementById("copy").onclick = () => navigator.clipboard.writeText(text);
 });
+
+browser.tabs.query({ active: true, currentWindow: true })
+  .then(tabs => browser.runtime.sendMessage({ type: "odb-commands", tabId: tabs[0] && tabs[0].id }))
+  .then(r => {
+    document.getElementById("editor").textContent = "Aktives Textfeld: " + r.editor;
+    const text = r.names.length
+      ? r.names.length + " Namen:\n" + r.names.join("\n")
+      : "(noch keine – einmal etwas sagen, dann erneut öffnen)";
+    document.getElementById("cmds").textContent = text;
+    document.getElementById("copyCmds").onclick = () => navigator.clipboard.writeText(text);
+  });
