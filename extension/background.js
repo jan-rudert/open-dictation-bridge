@@ -496,9 +496,11 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       const results = [];
       for (const fid of frameIds) {
         try {
-          const r = await withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", diag }), 1000);
-          if (r && (r.focused || r.editable)) results.push(Object.assign({ frameId: fid }, r));
-        } catch (e) { /* frame gone */ }
+          const r = await withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", diag }), diag ? 4000 : 1000);
+          if (r && (r.focused || r.editable || r.text !== undefined || r.error)) results.push(Object.assign({ frameId: fid }, r));
+        } catch (e) {
+          if (diag) results.push({ frameId: fid, error: String(e && e.message || e) });
+        }
       }
       lastInsertTest = { pending: false, diag, at: new Date().toLocaleTimeString(), results };
       if (diag) log("field diagnosis:", results.length, "frame(s), text not logged");

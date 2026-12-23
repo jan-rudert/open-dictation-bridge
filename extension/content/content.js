@@ -145,9 +145,22 @@
   // Field diagnosis (popup button): shows the text as we read it and the field's structure.
   // Contains document text, so it only runs on the user's explicit request and is never logged.
   function diagnoseField() {
-    const el = deepActiveElement();
+    try { return diagnoseFieldInner(); }
+    catch (e) { return { frame: location.hostname, error: String(e && e.message || e) }; }
+  }
+  function diagnoseFieldInner() {
+    let el = deepActiveElement();
+    let how = "focus";
     if (!el || !(el.isContentEditable || document.designMode === "on")) {
-      return { frame: location.hostname, focused: document.hasFocus(), editable: false };
+      // No focused editable element: look for the largest editable area in this frame.
+      let best = null, bestArea = 0;
+      for (const c of document.querySelectorAll("[contenteditable]:not([contenteditable=false])")) {
+        if (!c.isContentEditable) continue;
+        const r = c.getBoundingClientRect();
+        if (r.width * r.height > bestArea) { best = c; bestArea = r.width * r.height; }
+      }
+      if (!best) return { frame: location.hostname, focused: document.hasFocus(), editable: false };
+      el = best; how = "search";
     }
     const host = ODB.richtext.editingHost(el) || el;
     let flatText = "", sel = null;
@@ -183,7 +196,7 @@
     walk(host, 0);
     return {
       frame: location.hostname,
-      host: host.tagName.toLowerCase() + (host.id ? "#" + host.id : ""),
+      host: host.tagName.toLowerCase() + (host.id ? "#" + host.id : "") + " (" + how + ")",
       textLength: flatText.length,
       selection: sel,
       text: flatText.replace(/\r\n/g, "\u23ce\n"),
