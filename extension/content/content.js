@@ -258,10 +258,16 @@
         Array.from(document.querySelectorAll("[contenteditable]")).find(c => c.isContentEditable);
     }
     if (!el || !el.isContentEditable) return { frame: location.hostname, editable: false };
-    const host = R.editingHost(el);
+    let host = R.editingHost(el);
     const win = window, doc = document;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    const text = () => R._flatten(host).text.replace(/\r\n/g, " | ");
+    // Word may replace its nodes after a change: find the editing field again
+    const refreshHost = () => {
+      const f = document.querySelector("#WACViewPanel_EditingElement");
+      if (f && f.isContentEditable) host = R.editingHost(f);
+      else if (!host.isConnected) { const a = deepActiveElement(); if (a && a.isContentEditable) host = R.editingHost(a); }
+    };
+    const text = () => { refreshHost(); return R._flatten(host).text.replace(/\r\n/g, " | "); };
     const find = word => {
       const flat = R._flatten(host);
       const i = flat.text.indexOf(word);
@@ -304,12 +310,13 @@
     };
     // Paragraph test: at the end of the text, try ways to start a new line, then type a marker.
     // Checked after 5 s (Word re-renders from its own model later than 1 s).
-    const paras = () => host.querySelectorAll("p").length;
+    const paras = () => { refreshHost(); return host.querySelectorAll("p").length; };
     const para = async (name, marker, fn) => {
       try { await paraInner(name, marker, fn); }
       catch (e) { out.steps.push({ name, result: "Fehler: " + e.message }); }
     };
     const paraInner = async (name, marker, fn) => {
+      refreshHost();
       const flat = R._flatten(host);
       const end = flat.text.length;
       await clickAt(end);
@@ -319,6 +326,7 @@
       await sleep(150);
       const afterCmd = paras();
       note += " / Absätze: " + before + " -> " + afterCmd;
+      refreshHost();
       const flat2 = R._flatten(host);
       await clickAt(flat2.text.length);
       note += " / insert:" + doc.execCommand("insertText", false, marker);
@@ -328,16 +336,17 @@
       out.steps.push({ name, note, direkt: right, nach_1_5s: later + "  (Absätze jetzt: " + paras() + ")",
         ergebnis: later.includes(marker) ? (paras() > before ? "BLEIBT, neue Zeile" : "BLEIBT, aber keine neue Zeile") : "zurückgenommen" });
     };
-    await para("G Eingabetaste (Tastenereignis)", "[G]", () => {
+    const enter = () => {
+      refreshHost();
+      const t = deepActiveElement() || host;
       const init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
-      host.dispatchEvent(new win.KeyboardEvent("keydown", init));
-      const r = host.dispatchEvent(new win.KeyboardEvent("keypress", init));
-      host.dispatchEvent(new win.KeyboardEvent("keyup", init));
+      t.dispatchEvent(new win.KeyboardEvent("keydown", init));
+      const r = t.dispatchEvent(new win.KeyboardEvent("keypress", init));
+      t.dispatchEvent(new win.KeyboardEvent("keyup", init));
       return "keypress:" + r;
-    });
-    await para("H Zeilenumbruch als Text", "[H]", () => "insertText(\\n):" + doc.execCommand("insertText", false, "\n"));
-    await para("I Befehl Zeilenumbruch", "[I]", () => "insertLineBreak:" + doc.execCommand("insertLineBreak", false));
-    await para("F bisheriger Weg (insertParagraph)", "[F]", () => "insertParagraph:" + doc.execCommand("insertParagraph", false));
+    };
+    await para("G1 Eingabetaste", "[1]", enter);
+    await para("G2 Eingabetaste", "[2]", enter);
     out.end = text();
     return out;
   }
