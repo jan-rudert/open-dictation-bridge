@@ -163,32 +163,28 @@
       try { r = fn(); } catch (e) { r = "error: " + e.message; }
       info.methods[name] = { returned: r, fieldChanged: len() - before };
     };
-    // [P] paste event with clipboard data
-    attempt("P_paste", () => {
-      const dt = new win.DataTransfer();
-      dt.setData("text/plain", " [P] ");
-      return el.dispatchEvent(new win.ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-    });
-    // [K] individual key presses
-    attempt("K_keys", () => {
+    const keyDispatch = (target, text) => {
       let ok = true;
-      for (const ch of " [K] ") {
+      for (const ch of text) {
         const code = ch.charCodeAt(0);
         const init = { key: ch, char: ch, charCode: code, keyCode: code, which: code, bubbles: true, cancelable: true, composed: true };
-        el.dispatchEvent(new win.KeyboardEvent("keydown", init));
-        ok = el.dispatchEvent(new win.KeyboardEvent("keypress", init)) && ok;
-        el.dispatchEvent(new win.KeyboardEvent("keyup", init));
+        target.dispatchEvent(new win.KeyboardEvent("keydown", init));
+        ok = target.dispatchEvent(new win.KeyboardEvent("keypress", init)) && ok;
+        target.dispatchEvent(new win.KeyboardEvent("keyup", init));
       }
       return ok;
+    };
+    // [E+] editing command in one piece, then a Shift key press (no character) as a nudge
+    attempt("Eplus_execCommand_nudge", () => {
+      const r = document.execCommand("insertText", false, " [E+] ");
+      const sh = { key: "Shift", code: "ShiftLeft", keyCode: 16, which: 16, bubbles: true, cancelable: true, composed: true };
+      el.dispatchEvent(new win.KeyboardEvent("keydown", sh));
+      el.dispatchEvent(new win.KeyboardEvent("keyup", sh));
+      return r;
     });
-    // [B] beforeinput / input events
-    attempt("B_beforeinput", () => {
-      const a = el.dispatchEvent(new win.InputEvent("beforeinput", { inputType: "insertText", data: " [B] ", bubbles: true, cancelable: true, composed: true }));
-      el.dispatchEvent(new win.InputEvent("input", { inputType: "insertText", data: " [B] ", bubbles: true, composed: true }));
-      return a;
-    });
-    // [E] browser editing command (first test)
-    attempt("E_execCommand", () => document.execCommand("insertText", false, " [E] "));
+    info.fieldAfterEplus = len();
+    // [K] individual key presses
+    attempt("K_keys", () => keyDispatch(el, " [K] "));
     return info;
   }
 

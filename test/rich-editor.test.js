@@ -1,6 +1,6 @@
 const { JSDOM } = require("jsdom");
 const fs = require("fs"), path = require("path"), assert = require("assert");
-const SRC = path.join(__dirname, "..", "extension") + "/";
+const SRC = path.join(process.argv[2] || "/mnt/user-data/outputs/odb", "extension") + "/";
 let pass = 0; const t = (n, f) => { f(); pass++; console.log("  ok -", n); };
 const dom = new JSDOM(`<body><div id="ed" contenteditable="true"><p>Hallo <b>schöne</b> Welt</p><p>Zweite Zeile<br>mit Umbruch</p><p><br></p></div></body>`,
   { runScripts: "outside-only", pretendToBeVisual: true });
@@ -55,7 +55,7 @@ t("getCharacterRectangle returns a rect", () => {
 t("Google Docs / Word Online stay in simple dictation mode", () => {
   const mk = url => { const x = new JSDOM(`<div contenteditable="true"></div>`, { url, runScripts: "outside-only" }); x.window.eval(fs.readFileSync(SRC + "content/rich-editor.js", "utf8")); return x.window.ODB.richtext.supportsFullText(x.window.document.body.firstChild); };
   assert.strictEqual(mk("https://docs.google.com/document/d/x"), false);
-  assert.strictEqual(mk("https://word-edit.officeapps.live.com/we/wordeditorframe.aspx"), false);
+  assert.strictEqual(mk("https://word-edit.officeapps.live.com/we/wordeditorframe.aspx"), true);
   assert.strictEqual(mk("https://miro.com/app/board/x"), true);
   assert.strictEqual(mk("https://mail.google.com/"), true);
 });

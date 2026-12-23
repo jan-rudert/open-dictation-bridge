@@ -26,7 +26,8 @@
     "VIDEO", "AUDIO", "IFRAME", "OBJECT", "INPUT", "TEXTAREA", "SELECT", "BUTTON"]);
 
   /** Hosts where formatted editing is not reliable: simple dictation mode instead. */
-  const NATTEXT_HOSTS = ["docs.google.com", "officeapps.live.com", "officeapps-df.live.com"];
+  // Word Online (officeapps) is tried with Full Text Control since 0.5.2: its editing div accepts execCommand.
+  const NATTEXT_HOSTS = ["docs.google.com"];
 
   function hostMatches(hostname, list) {
     return list.some(h => hostname === h || hostname.endsWith("." + h));
