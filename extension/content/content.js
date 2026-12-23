@@ -110,7 +110,7 @@
         ODB.clickables.clearNumbers();
         return Promise.resolve(true);
       case "odb-test-insert":
-        return Promise.resolve(testInsert());
+        return Promise.resolve(msg.diag ? diagnoseField() : testInsert());
     }
     if (msg.type !== "odb-editor") return;
     // Use the field that has focus now; it may be a fresh copy of the one Dragon knows
@@ -142,6 +142,55 @@
    * Diagnostics for online word processors: insert a marker text into the focused editable
    * element of this frame by the browser's editing command and report what happened.
    */
+  // Field diagnosis (popup button): shows the text as we read it and the field's structure.
+  // Contains document text, so it only runs on the user's explicit request and is never logged.
+  function diagnoseField() {
+    const el = deepActiveElement();
+    if (!el || !(el.isContentEditable || document.designMode === "on")) {
+      return { frame: location.hostname, focused: document.hasFocus(), editable: false };
+    }
+    const host = ODB.richtext.editingHost(el) || el;
+    let flatText = "", sel = null;
+    try {
+      flatText = ODB.richtext._flatten(host).text;
+      const c = ODB.richtext.getChanges(host);
+      sel = { start: c.selStart, length: c.selLength };
+    } catch (e) { flatText = "error: " + e.message; }
+    const lines = [];
+    const walk = (node, depth) => {
+      if (lines.length >= 200 || depth > 12) return;
+      for (const ch of node.childNodes) {
+        if (lines.length >= 200) return;
+        const pad = "  ".repeat(depth);
+        if (ch.nodeType === 3) {
+          const t = ch.nodeValue;
+          if (t.length) lines.push(pad + "\"" + t.replace(/\u00a0/g, "\u2423").replace(/\n/g, "\\n").slice(0, 60) + "\" (" + t.length + ")");
+        } else if (ch.nodeType === 1) {
+          const cs = ch.ownerDocument.defaultView.getComputedStyle(ch);
+          const r = ch.getBoundingClientRect();
+          const flags = [];
+          if (cs.display === "none") flags.push("display:none");
+          if (cs.visibility === "hidden") flags.push("hidden");
+          if (r.width === 0 && r.height === 0) flags.push("0x0");
+          if (ch.getAttribute("aria-hidden") === "true") flags.push("aria-hidden");
+          if (ch.getAttribute("contenteditable") === "false") flags.push("ce=false");
+          const cls = typeof ch.className === "string" && ch.className ? "." + ch.className.trim().split(/\s+/).slice(0, 3).join(".") : "";
+          lines.push(pad + "<" + ch.tagName.toLowerCase() + cls + ">" + (flags.length ? " [" + flags.join(",") + "]" : ""));
+          walk(ch, depth + 1);
+        }
+      }
+    };
+    walk(host, 0);
+    return {
+      frame: location.hostname,
+      host: host.tagName.toLowerCase() + (host.id ? "#" + host.id : ""),
+      textLength: flatText.length,
+      selection: sel,
+      text: flatText.replace(/\r\n/g, "\u23ce\n"),
+      structure: lines.join("\n")
+    };
+  }
+
   function testInsert() {
     const el = deepActiveElement();
     const info = {

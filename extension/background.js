@@ -490,18 +490,20 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     const tabId = msg.tabId;
     const page = pages.get(tabId);
     const frameIds = page ? Array.from(page.frames) : [0];
+    const diag = !!msg.diag;
     lastInsertTest = { pending: true, results: [] };
     setTimeout(async () => {
       const results = [];
       for (const fid of frameIds) {
         try {
-          const r = await withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", text: " [ODB-Test] " }), 1000);
+          const r = await withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", diag }), 1000);
           if (r && (r.focused || r.editable)) results.push(Object.assign({ frameId: fid }, r));
         } catch (e) { /* frame gone */ }
       }
-      lastInsertTest = { pending: false, at: new Date().toLocaleTimeString(), results };
-      log("insert test:", JSON.stringify(results));
-    }, 4000);
+      lastInsertTest = { pending: false, diag, at: new Date().toLocaleTimeString(), results };
+      if (diag) log("field diagnosis:", results.length, "frame(s), text not logged");
+      else log("insert test:", JSON.stringify(results));
+    }, diag ? 3000 : 4000);
     return Promise.resolve(true);
   }
   if (msg.type === "odb-test-result") {

@@ -28,6 +28,19 @@ browser.runtime.sendMessage({ type: "odb-status" }).then(s => {
 });
 
 browser.runtime.sendMessage({ type: "odb-test-result" }).then(r => {
+  if (r && r.diag) {
+    const d = document.getElementById("diagResult");
+    const txt = r.pending ? "Diagnose läuft …" : "Diagnose um " + r.at + ":\n" + (r.results.length
+      ? r.results.map(x => x.text === undefined ? JSON.stringify(x)
+        : "Rahmen: " + x.frame + "  Feld: " + x.host + "\nTextlänge: " + x.textLength +
+          "  Auswahl: " + JSON.stringify(x.selection) + "\n--- Text ---\n" + x.text +
+          "\n--- Aufbau ---\n" + x.structure).join("\n\n")
+      : "kein fokussiertes Feld gefunden");
+    d.textContent = txt;
+    d.parentElement.open = true;
+    document.getElementById("copyDiag").onclick = () => navigator.clipboard.writeText(txt);
+    return;
+  }
   const out = document.getElementById("testResult");
   if (!r) { out.textContent = "(noch kein Test)"; return; }
   if (r.pending) { out.textContent = "Test läuft …"; return; }
@@ -35,6 +48,13 @@ browser.runtime.sendMessage({ type: "odb-test-result" }).then(r => {
     ? r.results.map(x => JSON.stringify(x)).join("\n")
     : "kein fokussiertes Feld gefunden");
 });
+document.getElementById("diagBtn").onclick = () => {
+  browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+    browser.runtime.sendMessage({ type: "odb-test-insert", tabId: tabs[0].id, diag: true });
+    document.getElementById("diagResult").textContent = "Jetzt in den Text klicken …";
+    setTimeout(() => window.close(), 600);
+  });
+};
 document.getElementById("testInsert").onclick = () => {
   browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
     browser.runtime.sendMessage({ type: "odb-test-insert", tabId: tabs[0].id });
