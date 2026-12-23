@@ -516,7 +516,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     lastReplaceTest = { pending: true };
     setTimeout(async () => {
       const answers = await Promise.all(frameIds.map(fid =>
-        withTimeout(sendToFrame(tabId, fid, { type: "odb-test-replace" }), 15000).then(r => r, () => null)));
+        withTimeout(sendToFrame(tabId, fid, { type: "odb-test-replace" }), 40000).then(r => r, () => null)));
       const results = answers.filter(r => r && r.steps);
       lastReplaceTest = { pending: false, at: new Date().toLocaleTimeString(), results };
       log("replace test:", results.length, "frame(s), text not logged");

@@ -297,27 +297,47 @@
         ergebnis: later.includes(marker) ? "BLEIBT" : (right.includes(marker) ? "zurückgenommen" : "nicht eingefügt") });
     };
     const clickAt = async (index) => {
-      const pt = rectAt(R._flatten(host), index);
+      const pt = R._caretPoint(host, R._flatten(host), index);
       mouse("mousedown", pt, 1); mouse("mouseup", pt, 0); mouse("click", pt, 0);
       await sleep(150);
       R._setSelection(host, R._flatten(host), index, index);
     };
-    // D: click behind the word, delete backwards character by character, then insert
-    await step("D Klick dahinter + rückwärts löschen", "zwei", "[D]", async (f, m) => {
-      await clickAt(f.end);
-      const r = [];
-      for (let i = 0; i < f.end - f.start; i++) r.push(doc.execCommand("delete", false));
+    // Paragraph test: at the end of the text, try ways to start a new line, then type a marker.
+    // Checked after 5 s (Word re-renders from its own model later than 1 s).
+    const paras = () => host.querySelectorAll("p").length;
+    const para = async (name, marker, fn) => {
+      try { await paraInner(name, marker, fn); }
+      catch (e) { out.steps.push({ name, result: "Fehler: " + e.message }); }
+    };
+    const paraInner = async (name, marker, fn) => {
+      const flat = R._flatten(host);
+      const end = flat.text.length;
+      await clickAt(end);
+      const before = paras();
+      let note = "";
+      try { note = String(fn()); } catch (e) { note = "Fehler: " + e.message; }
       await sleep(150);
-      return "delete:" + r.join(",") + " / danach: " + text() + " / insert:" + doc.execCommand("insertText", false, m);
+      const afterCmd = paras();
+      note += " / Absätze: " + before + " -> " + afterCmd;
+      const flat2 = R._flatten(host);
+      await clickAt(flat2.text.length);
+      note += " / insert:" + doc.execCommand("insertText", false, marker);
+      const right = text();
+      await sleep(5000);
+      const later = text();
+      out.steps.push({ name, note, direkt: right, nach_1_5s: later + "  (Absätze jetzt: " + paras() + ")",
+        ergebnis: later.includes(marker) ? (paras() > before ? "BLEIBT, neue Zeile" : "BLEIBT, aber keine neue Zeile") : "zurückgenommen" });
+    };
+    await para("G Eingabetaste (Tastenereignis)", "[G]", () => {
+      const init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+      host.dispatchEvent(new win.KeyboardEvent("keydown", init));
+      const r = host.dispatchEvent(new win.KeyboardEvent("keypress", init));
+      host.dispatchEvent(new win.KeyboardEvent("keyup", init));
+      return "keypress:" + r;
     });
-    // E: click before the word, delete forwards character by character, then insert
-    await step("E Klick davor + vorwärts löschen", "drei", "[E]", async (f, m) => {
-      await clickAt(f.start);
-      const r = [];
-      for (let i = 0; i < f.end - f.start; i++) r.push(doc.execCommand("forwardDelete", false));
-      await sleep(150);
-      return "forwardDelete:" + r.join(",") + " / danach: " + text() + " / insert:" + doc.execCommand("insertText", false, m);
-    });
+    await para("H Zeilenumbruch als Text", "[H]", () => "insertText(\\n):" + doc.execCommand("insertText", false, "\n"));
+    await para("I Befehl Zeilenumbruch", "[I]", () => "insertLineBreak:" + doc.execCommand("insertLineBreak", false));
+    await para("F bisheriger Weg (insertParagraph)", "[F]", () => "insertParagraph:" + doc.execCommand("insertParagraph", false));
     out.end = text();
     return out;
   }
