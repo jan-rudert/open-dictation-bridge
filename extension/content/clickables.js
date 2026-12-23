@@ -340,7 +340,10 @@
   let overlayHost = null;
 
   function clearNumbers() {
-    if (overlayHost) overlayHost.remove();
+    if (overlayHost) {
+      try { if (overlayHost.matches(":popover-open")) overlayHost.hidePopover(); } catch (e) { /* ignore */ }
+      overlayHost.remove();
+    }
     overlayHost = null;
   }
 
@@ -348,12 +351,15 @@
     doc = doc || root.document;
     clearNumbers();
     if (!labels || !labels.length) return;
-    const win = doc.defaultView;
     overlayHost = doc.createElement("odb-numbers");
-    overlayHost.style.cssText = "all: initial; position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2147483647; pointer-events: none;";
+    // Fixed full-viewport layer. Where the Popover API exists it goes into the browser's
+    // top layer, so it also covers menus that pages put there (e.g. Miro's colour palette).
+    overlayHost.style.cssText = "all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh;" +
+      "margin: 0; padding: 0; border: 0; background: transparent; overflow: visible;" +
+      "z-index: 2147483647; pointer-events: none;";
     const shadow = overlayHost.attachShadow({ mode: "closed" });
     const style = doc.createElement("style");
-    style.textContent = ".n{position:absolute;font:bold 13px/1 Arial,sans-serif;color:#000;" +
+    style.textContent = ".n{position:fixed;font:bold 13px/1 Arial,sans-serif;color:#000;" +
       "background:#ffeb3b;border:1px solid #000;border-radius:3px;padding:2px 4px;" +
       "box-shadow:0 1px 2px rgba(0,0,0,.4);white-space:nowrap}";
     shadow.appendChild(style);
@@ -364,11 +370,17 @@
       const tag = doc.createElement("div");
       tag.className = "n";
       tag.textContent = String(num);
-      tag.style.left = Math.max(0, r.left + win.scrollX - 4) + "px";
-      tag.style.top = Math.max(0, r.top + win.scrollY - 4) + "px";
+      tag.style.left = Math.max(0, r.left - 4) + "px";
+      tag.style.top = Math.max(0, r.top - 4) + "px";
       shadow.appendChild(tag);
     }
-    doc.documentElement.appendChild(overlayHost);
+    (doc.body || doc.documentElement).appendChild(overlayHost);
+    if (typeof overlayHost.showPopover === "function") {
+      try {
+        overlayHost.setAttribute("popover", "manual");
+        overlayHost.showPopover();
+      } catch (e) { /* stays a normal fixed layer */ }
+    }
   }
 
   ODB.clickables = {
