@@ -123,11 +123,15 @@
     const ends = new Map();
     let last = { node: rootEl, offset: 0 };
     let pendingBreak = false;
+    // Word Online: a paragraph mark (span.EOP) since the last break means the paragraph is real,
+    // even if it is empty; then its line break counts although the text already ends with one.
+    let paragraphMarkSinceBreak = false;
 
     function flushBreak() {
-      if (pendingBreak && text.length && !text.endsWith(EOL)) {
+      if (pendingBreak && text.length && (!text.endsWith(EOL) || paragraphMarkSinceBreak)) {
         for (let i = 0; i < EOL.length; i++) points.push(last);
         text += EOL;
+        paragraphMarkSinceBreak = false;
       }
       pendingBreak = false;
     }
@@ -161,7 +165,13 @@
       }
       if (node.nodeType !== 1) return;
       const el = node;
-      if (el !== rootEl && (SKIP_TAGS.has(el.tagName) || isHidden(el, win) || isEndOfParagraphMark(el))) {
+      if (el !== rootEl && isEndOfParagraphMark(el)) {
+        paragraphMarkSinceBreak = true;
+        starts.set(el, text.length);
+        ends.set(el, text.length);
+        return;
+      }
+      if (el !== rootEl && (SKIP_TAGS.has(el.tagName) || isHidden(el, win))) {
         starts.set(el, text.length);
         ends.set(el, text.length);
         return;
@@ -361,6 +371,17 @@
     if (prev && flat.text[index - 1] !== "\n" && flat.text[index - 1] !== "\r") {
       return { x: prev.right - Math.min(2, prev.width / 4), y: prev.top + prev.height / 2 };
     }
+    // at a line start: click at the left edge of the paragraph that starts here (may be empty)
+    const win = doc.defaultView;
+    let line = null;
+    for (const b of rootEl.querySelectorAll("p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td")) {
+      if (flat.starts.get(b) === index && isBlock(b, win)) line = b;   // deepest wins (document order)
+    }
+    if (line) {
+      const rs = line.getClientRects ? line.getClientRects() : [];
+      const r = rs.length ? rs[0] : line.getBoundingClientRect();
+      if (r && (r.width || r.height)) return { x: r.left + 1, y: r.top + Math.min(r.height / 2, 8) };
+    }
     const next = rectOfChar(index);
     if (next) return { x: next.left + Math.min(1, next.width / 4), y: next.top + next.height / 2 };
     const r = rootEl.getBoundingClientRect();
@@ -464,6 +485,7 @@
     _flatten: flatten,
     _lastPath: () => lastPath,
     _setSelection: setSelection,
-    _pointAt: pointAt
+    _pointAt: pointAt,
+    _caretPoint: caretPoint
   };
 })(typeof window !== "undefined" ? window : globalThis);

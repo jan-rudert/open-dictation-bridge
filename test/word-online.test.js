@@ -51,5 +51,27 @@ console.log("rich-editor.js (Word Online mode)");
     assert.strictEqual(R._flatten(ed).text, "Das ist ein Probe für Word. Zweiter Satz.");
     assert.deepStrictEqual(calls, ["insertText"]);
   });
+  await t("empty Word paragraphs count as lines (neuer Absatz)", async () => {
+    const box = d.createElement("div"); box.setAttribute("contenteditable", "true");
+    const para = t => '<p class="Paragraph">' + (t ? '<span class="TextRun"><span class="NormalTextRun">' + t + '</span></span>' : '') + '<span class="EOP">\u00a0</span></p>';
+    box.innerHTML = para("Satz.") + para("") + para("");
+    d.body.appendChild(box);
+    assert.strictEqual(R._flatten(box).text, "Satz.\r\n\r\n");
+    box.innerHTML = para("Satz.") + para("") + para("Neu");
+    assert.strictEqual(R._flatten(box).text, "Satz.\r\n\r\nNeu");
+    box.remove();
+  });
+  await t("click point at the start of an empty last paragraph is in that paragraph, not top left", async () => {
+    const box = d.createElement("div"); box.setAttribute("contenteditable", "true");
+    box.innerHTML = '<p class="Paragraph"><span class="TextRun"><span class="NormalTextRun">Satz.</span></span><span class="EOP">\u00a0</span></p>' +
+      '<p class="Paragraph"><span class="EOP">\u00a0</span></p><p class="Paragraph" id="last"><span class="EOP">\u00a0</span></p>';
+    d.body.appendChild(box);
+    const ps = box.querySelectorAll("p");
+    ps.forEach((p, i) => { p.getClientRects = () => [{ left: 100, top: 20 * i, width: 500, height: 16, right: 600, bottom: 20 * i + 16 }]; });
+    const flat = R._flatten(box);
+    const pt = R._caretPoint(box, flat, flat.text.length);
+    assert.deepStrictEqual([pt.x, pt.y], [101, 48]);   // third paragraph (top 40) + 8
+    box.remove();
+  });
   console.log(`\n${pass} tests passed`);
 })().catch(e => { console.error(e); process.exit(1); });
