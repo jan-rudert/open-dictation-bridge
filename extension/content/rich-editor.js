@@ -274,15 +274,34 @@
     rootEl.dispatchEvent(new Ev("input", { bubbles: true, inputType: text ? "insertText" : "deleteContentBackward", data: text || null }));
   }
 
+  // Last path taken by replaceSelection (shown by the field diagnosis).
+  let lastPath = "";
+
   function replaceSelection(rootEl, text) {
     const doc = rootEl.ownerDocument;
-    let ok = false;
+    const sel = selectionOf(rootEl);
+    const hasRange = !!(sel && sel.rangeCount && !sel.getRangeAt(0).collapsed);
+    const steps = [];
+    let ok = true;
     try {
-      ok = text ? doc.execCommand("insertText", false, text) : doc.execCommand("delete", false);
+      // Replace in two steps: delete the selected text, then insert at the caret.
+      // Word Online reverts a one-step replacement of a selection, but accepts both steps.
+      if (hasRange) {
+        const d = doc.execCommand("delete", false);
+        steps.push("delete:" + d);
+        ok = d;
+      }
+      if (ok && text) {
+        const i = doc.execCommand("insertText", false, text);
+        steps.push("insertText:" + i);
+        ok = i;
+      }
     } catch (e) {
+      steps.push("error:" + (e && e.message));
       ok = false;
     }
-    if (!ok) insertManually(rootEl, text);
+    if (!ok) { insertManually(rootEl, text); steps.push("manual"); }
+    lastPath = steps.join(" ") || "nothing";
   }
 
   function makeChanges(el, args) {
@@ -363,6 +382,7 @@
     makeChanges,
     getCharacterRectangle,
     getLineParagraphTerminators,
-    _flatten: flatten
+    _flatten: flatten,
+    _lastPath: () => lastPath
   };
 })(typeof window !== "undefined" ? window : globalThis);

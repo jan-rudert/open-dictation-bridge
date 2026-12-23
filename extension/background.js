@@ -491,16 +491,16 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     const page = pages.get(tabId);
     const frameIds = page ? Array.from(page.frames) : [0];
     const diag = !!msg.diag;
-    lastInsertTest = { pending: true, results: [] };
+    lastInsertTest = { pending: true, diag, results: [] };
     setTimeout(async () => {
+      // ask all frames at once (Word Online has many frames)
+      const answers = await Promise.all(frameIds.map(fid =>
+        withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", diag }), diag ? 4000 : 1000)
+          .then(r => ({ fid, r }), e => ({ fid, e }))));
       const results = [];
-      for (const fid of frameIds) {
-        try {
-          const r = await withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", diag }), diag ? 4000 : 1000);
-          if (r && (r.focused || r.editable || r.text !== undefined || r.error)) results.push(Object.assign({ frameId: fid }, r));
-        } catch (e) {
-          if (diag) results.push({ frameId: fid, error: String(e && e.message || e) });
-        }
+      for (const { fid, r, e } of answers) {
+        if (e) { if (diag) results.push({ frameId: fid, error: String(e && e.message || e) }); continue; }
+        if (r && (r.focused || r.editable || r.text !== undefined || r.error)) results.push(Object.assign({ frameId: fid }, r));
       }
       lastInsertTest = { pending: false, diag, at: new Date().toLocaleTimeString(), results };
       if (diag) log("field diagnosis:", results.length, "frame(s), text not logged");

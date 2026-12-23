@@ -144,7 +144,11 @@
       const result = fn(el, msg.args);
       if (record) {
         if (msg.fn === "getChanges") record.result = JSON.stringify(result);
-        else record.after = readText();
+        else {
+          record.after = readText();
+          if (ed.impl === ODB.richtext) record.path = ODB.richtext._lastPath();
+          setTimeout(() => { record.later = readText(); }, 1000);
+        }
         editHistory.push(record);
         if (editHistory.length > 12) editHistory.shift();
       }
@@ -224,7 +228,9 @@
         (h.args ? "\n  Auftrag: " + h.args : "") +
         (h.result ? "\n  Antwort: " + h.result : "") +
         (h.before !== undefined ? "\n  vorher:  " + JSON.stringify(h.before) : "") +
+        (h.path ? "\n  Weg:     " + h.path : "") +
         (h.after !== undefined ? "\n  nachher: " + JSON.stringify(h.after) : "") +
+        (h.later !== undefined ? "\n  nach 1 s: " + (h.later === h.after ? "(unverändert)" : JSON.stringify(h.later)) : "") +
         (h.error ? "\n  Fehler: " + h.error : "")).join("\n"),
       structure: lines.join("\n")
     };
