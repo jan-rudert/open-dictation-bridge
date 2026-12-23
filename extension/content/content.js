@@ -134,7 +134,7 @@
     const fn = ed.impl[msg.fn];
     if (typeof fn !== "function") return Promise.resolve({ error: "unknown call " + msg.fn });
     const readText = () => {
-      try { return ed.impl === ODB.richtext ? ODB.richtext._flatten(ODB.richtext.editingHost(el)).text : (el.value || ""); }
+      try { return ed.impl === ODB.richtext ? ODB.richtext._flatten(ODB.richtext.contentRoot(el)).text : (el.value || ""); }
       catch (e) { return "?"; }
     };
     const record = (msg.fn === "getChanges" || msg.fn === "makeChanges") ? {
@@ -195,7 +195,7 @@
       if (!best) return { frame: location.hostname, focused: document.hasFocus(), editable: false };
       el = best; how = "search";
     }
-    const host = ODB.richtext.editingHost(el) || el;
+    const host = ODB.richtext.contentRoot(el) || el;
     let flatText = "", sel = null;
     try {
       flatText = ODB.richtext._flatten(host).text;

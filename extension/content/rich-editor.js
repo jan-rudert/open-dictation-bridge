@@ -49,6 +49,24 @@
     return h;
   }
 
+  /**
+   * The element whose text Dragon sees. Normally the editing host. Word Online makes only the
+   * paragraph with the caret editable and keeps the other paragraphs outside that field; there
+   * the root is the smallest element containing all paragraphs of the document.
+   */
+  function contentRoot(el) {
+    const host = editingHost(el);
+    const doc = host.ownerDocument;
+    const loc = doc.location;
+    if (!hostMatches((loc && loc.hostname) || "", CLICK_CARET_HOSTS)) return host;
+    const ps = doc.querySelectorAll("p.Paragraph");
+    if (ps.length < 2) return host;
+    const first = ps[0], last = ps[ps.length - 1];
+    let n = host;
+    while (n.parentElement && !(n.contains(first) && n.contains(last))) n = n.parentElement;
+    return n;
+  }
+
   function isEditable(el) {
     return !!el && el.nodeType === 1 && (el.isContentEditable || el.ownerDocument.designMode === "on");
   }
@@ -255,7 +273,7 @@
   // Full Text Control calls
 
   function getChanges(el) {
-    const rootEl = editingHost(el);
+    const rootEl = contentRoot(el);
     const flat = flatten(rootEl);
     let s = 0, e = 0;
     const sel = selectionOf(rootEl);
@@ -326,7 +344,7 @@
 
   function makeChanges(el, args) {
     args = args || {};
-    const rootEl = editingHost(el);
+    const rootEl = contentRoot(el);
     const text = String(args.text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const blockStart = args.blockStart | 0;
     const blockLength = args.blockLength | 0;
@@ -405,6 +423,17 @@
     target.dispatchEvent(new win.MouseEvent("click", Object.assign({ buttons: 0, detail: 1 }, base)));
   }
 
+  function syntheticEnter(rootEl) {
+    const doc = rootEl.ownerDocument, win = doc.defaultView;
+    let t = doc.activeElement || rootEl;
+    while (t && t.shadowRoot && t.shadowRoot.activeElement) t = t.shadowRoot.activeElement;
+    const init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+    t.dispatchEvent(new win.KeyboardEvent("keydown", init));
+    const r = t.dispatchEvent(new win.KeyboardEvent("keypress", init));
+    t.dispatchEvent(new win.KeyboardEvent("keyup", init));
+    return r;
+  }
+
   async function replaceByClick(rootEl, blockStart, blockLength, text) {
     const doc = rootEl.ownerDocument;
     const steps = [];
@@ -426,8 +455,9 @@
       const parts = text.split("\n");
       for (let i = 0; i < parts.length; i++) {
         if (i > 0) {
-          steps.push("paragraph:" + doc.execCommand("insertParagraph", false));
-          await sleep(100);
+          // Word accepts a paragraph mark only from the Enter key (execCommand is reverted later)
+          steps.push("enter:" + syntheticEnter(rootEl));
+          await sleep(150);
           pos += EOL.length;
           flat = flatten(rootEl);
           syntheticClick(rootEl, caretPoint(rootEl, flat, pos));
@@ -446,7 +476,7 @@
   }
 
   function getCharacterRectangle(el, args) {
-    const rootEl = editingHost(el);
+    const rootEl = contentRoot(el);
     const doc = rootEl.ownerDocument;
     const win = doc.defaultView;
     const dpr = win.devicePixelRatio || 1;
@@ -495,6 +525,7 @@
     isEditable,
     supportsFullText,
     editingHost,
+    contentRoot,
     getChanges,
     makeChanges,
     getCharacterRectangle,
