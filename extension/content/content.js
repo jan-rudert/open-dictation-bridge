@@ -289,33 +289,27 @@
       out.steps.push({ name, note, direkt: right, nach_1_5s: later,
         ergebnis: later.includes(marker) ? "BLEIBT" : (right.includes(marker) ? "zurückgenommen" : "nicht eingefügt") });
     };
-    // A: select by script, then a Shift key-up and a mouse-up as a nudge, then delete + insert
-    await step("A Auswahl + Anstoß", "eins", "[A]", async (f, m) => {
-      R._setSelection(host, f.flat, f.start, f.end);
-      key("keyup", "Shift", 16);
-      host.dispatchEvent(new win.MouseEvent("mouseup", { bubbles: true, view: win }));
-      await sleep(150);
-      return "delete:" + doc.execCommand("delete", false) + " insert:" + doc.execCommand("insertText", false, m);
-    });
-    // B: synthetic click behind the word, then Backspace keys, then insert
-    await step("B Klick + Rücktaste", "zwei", "[B]", async (f, m) => {
-      const pt = rectAt(f.flat, f.end);
+    const clickAt = async (index) => {
+      const pt = rectAt(R._flatten(host), index);
       mouse("mousedown", pt, 1); mouse("mouseup", pt, 0); mouse("click", pt, 0);
       await sleep(150);
-      R._setSelection(host, R._flatten(host), f.end, f.end);
-      for (let i = 0; i < f.end - f.start; i++) { key("keydown", "Backspace", 8); key("keyup", "Backspace", 8); }
+      R._setSelection(host, R._flatten(host), index, index);
+    };
+    // D: click behind the word, delete backwards character by character, then insert
+    await step("D Klick dahinter + rückwärts löschen", "zwei", "[D]", async (f, m) => {
+      await clickAt(f.end);
+      const r = [];
+      for (let i = 0; i < f.end - f.start; i++) r.push(doc.execCommand("delete", false));
       await sleep(150);
-      const afterBs = text();
-      return "nach Rücktasten: " + afterBs + " / insert:" + doc.execCommand("insertText", false, m);
+      return "delete:" + r.join(",") + " / danach: " + text() + " / insert:" + doc.execCommand("insertText", false, m);
     });
-    // C: synthetic mouse drag over the word, then delete + insert
-    await step("C Mausziehen", "drei", "[C]", async (f, m) => {
-      const a = rectAt(f.flat, f.start), b = rectAt(f.flat, f.end);
-      mouse("mousedown", a, 1); mouse("mousemove", b, 1); mouse("mouseup", b, 0);
+    // E: click before the word, delete forwards character by character, then insert
+    await step("E Klick davor + vorwärts löschen", "drei", "[E]", async (f, m) => {
+      await clickAt(f.start);
+      const r = [];
+      for (let i = 0; i < f.end - f.start; i++) r.push(doc.execCommand("forwardDelete", false));
       await sleep(150);
-      R._setSelection(host, R._flatten(host), f.start, f.end);
-      await sleep(100);
-      return "delete:" + doc.execCommand("delete", false) + " insert:" + doc.execCommand("insertText", false, m);
+      return "forwardDelete:" + r.join(",") + " / danach: " + text() + " / insert:" + doc.execCommand("insertText", false, m);
     });
     out.end = text();
     return out;
