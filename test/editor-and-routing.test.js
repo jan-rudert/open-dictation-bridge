@@ -193,12 +193,23 @@ vm.runInContext(fs.readFileSync(SRC + "background.js", "utf8"), ctx);
   t("real blur: setDictationActive false after the delay", () => {
     assert.deepStrictEqual(last().data, { active: false, useNatText: false });
   });
-  fromDragon({ fnName: "getChanges", id: 9, jsonData: "null\n", pageId: 61 });
-  await new Promise(r => setTimeout(r, 400));
-  t("editor call without editor fails cleanly (after short retries)", () => {
-    const a = posted.filter(m => m.msgId === 9).pop();
-    assert.strictEqual(a.success, false);
+  const sentBefore = sent.length;
+  fromDragon({ fnName: "makeChanges", id: 8, jsonData: '{"blockStart":0,"blockLength":0,"text":"x","selStart":1,"selLength":0}', pageId: 61 });
+  await new Promise(r => setTimeout(r, 20));
+  t("edit right after the field closed goes to the last field (not refused)", () => {
+    const s = sent[sent.length - 1];
+    assert(sent.length > sentBefore); assert.strictEqual(s.opts.frameId, 7); assert.strictEqual(s.msg.editorId, "odb-x2");
+    assert.strictEqual(posted.filter(m => m.msgId === 8).pop().success, true);
   });
+  // a field that is truly gone: content answers retry, background waits ~1.2 s, then fails
+  const origSend = browserMock.tabs.sendMessage;
+  browserMock.tabs.sendMessage = (tabId, msg, opts) => { sent.push({ tabId, msg, opts }); return Promise.resolve({ error: "editor no longer focused", retry: true }); };
+  fromDragon({ fnName: "getChanges", id: 9, jsonData: "null\n", pageId: 61 });
+  await new Promise(r => setTimeout(r, 1500));
+  t("still waiting after 1.5 s (no early failure)", () => assert(!posted.some(m => m.msgId === 9)));
+  await new Promise(r => setTimeout(r, 1300));
+  t("gives up cleanly after ~2.4 s", () => assert.strictEqual(posted.filter(m => m.msgId === 9).pop().success, false));
+  browserMock.tabs.sendMessage = origSend;
   t("unknown call answered with failure (Dragon never hangs)", () => {
     fromDragon({ fnName: "somethingNew", id: 10, jsonData: "null", pageId: 61 });
     assert.strictEqual(last().success, false); assert.strictEqual(last().msgId, 10);

@@ -17,6 +17,12 @@ const FRAME_TIMEOUT_MS = 500;
 // Editors such as Miro's re-create their text field while it is being edited. A field that
 // disappears and comes back within this time is not reported to Dragon as "left".
 const DEACTIVATE_DELAY_MS = 400;
+// If Dragon sends an edit while the field is gone (Miro closes and reopens it), wait for it
+// to come back instead of failing: up to EDITOR_WAIT_TRIES x EDITOR_WAIT_MS.
+const EDITOR_WAIT_MS = 150;
+const EDITOR_WAIT_TRIES = 16;
+// A field that was active within this time may still receive Dragon's pending edits.
+const RECENT_EDITOR_MS = 10000;
 const EOL = "\r\n";
 // Command ids: built-ins below 1000, page elements from 1000 upwards
 const CMD_SHOW_LINKS = 100;
@@ -256,10 +262,17 @@ function onHostMessage(msg) {
 
 function forwardToEditor(msg, page, attempt) {
   attempt = attempt || 0;
-  if (!page || page.editorFrameId === null) {
-    if (page && attempt < 2) {   // a field may be re-appearing right now
-      return setTimeout(() => forwardToEditor(msg, pages.get(msg.pageId), attempt + 1), 150);
-    }
+  const retry = () => setTimeout(() => forwardToEditor(msg, pages.get(msg.pageId), attempt + 1), EDITOR_WAIT_MS);
+  let frameId = page ? page.editorFrameId : null;
+  let editorId = page ? page.editorId : "";
+  if (page && frameId === null && page.lastEditor &&
+      Date.now() - page.lastEditor.at < RECENT_EDITOR_MS) {
+    // field just closed: the content script uses whatever field is focused (or still there)
+    frameId = page.lastEditor.frameId;
+    editorId = page.lastEditor.editorId;
+  }
+  if (!page || frameId === null) {
+    if (page && attempt < EDITOR_WAIT_TRIES) return retry();
     return respond(msg, false, "no active editor");
   }
   let args = null;
@@ -269,14 +282,15 @@ function forwardToEditor(msg, page, attempt) {
     return respond(msg, false, "bad arguments");
   }
   browser.tabs.sendMessage(msg.pageId,
-    { type: "odb-editor", fn: msg.fnName, args, editorId: page.editorId },
-    { frameId: page.editorFrameId })
+    { type: "odb-editor", fn: msg.fnName, args, editorId },
+    { frameId })
     .then(res => {
       if (!res) return respond(msg, false, "no response from page");
-      if (res.error && res.retry && attempt < 2) {
-        log("editor busy, retrying", msg.fnName);
-        return setTimeout(() => forwardToEditor(msg, pages.get(msg.pageId), attempt + 1), 150);
+      if (res.error && res.retry && attempt < EDITOR_WAIT_TRIES) {
+        if (attempt === 0) log("field gone, waiting for it:", msg.fnName);
+        return retry();
       }
+      if (attempt > 0 && !res.error) log("field back after", attempt * EDITOR_WAIT_MS, "ms");
       if (res.error) return respond(msg, false, res.error);
       respond(msg, true, res.result);
     })
@@ -515,6 +529,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
         page.editorFrameId = frameId;
         page.editorId = msg.editorId;
         page.editorNatText = !!msg.natText;
+        page.lastEditor = { frameId, editorId: msg.editorId, at: Date.now() };
         page.url = sender.tab.url || page.url;
         if (switching && page.lastReportedNatText === page.editorNatText) {
           // field replaced (e.g. Miro re-render) or moved: Dragon keeps dictating, no off/on
@@ -529,6 +544,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
         clearTimeout(page.deactivateTimer);
         page.deactivateTimer = setTimeout(() => {
           page.deactivateTimer = null;
+          page.lastEditor = { frameId, editorId: msg.editorId, at: Date.now() };
           page.editorFrameId = null;
           page.editorId = "";
           page.editorNatText = false;
