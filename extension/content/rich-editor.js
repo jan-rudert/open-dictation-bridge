@@ -29,6 +29,13 @@
   // Word Online (officeapps) is tried with Full Text Control since 0.5.2: its editing div accepts execCommand.
   const NATTEXT_HOSTS = ["docs.google.com"];
 
+  /**
+   * Hosts whose editor keeps its own caret and reverts changes made anywhere else (Word Online).
+   * There a change is made by clicking at its end (moves the editor's caret), deleting backwards
+   * character by character and inserting the new text. A selection set by script is not accepted.
+   */
+  const CLICK_CARET_HOSTS = ["officeapps.live.com", "officeapps-df.live.com"];
+
   function hostMatches(hostname, list) {
     return list.some(h => hostname === h || hostname.endsWith("." + h));
   }
@@ -313,20 +320,91 @@
     const selStart = args.selStart | 0;
     const selLength = args.selLength | 0;
     lastPath = "selection only";
+    const loc = rootEl.ownerDocument.location;
+    const clickCaret = hostMatches((loc && loc.hostname) || "", CLICK_CARET_HOSTS);
 
-    if (blockLength !== 0 || text.length) {
-      const flat = flatten(rootEl);
-      setSelection(rootEl, flat, blockStart, blockStart + Math.max(0, blockLength));
-      replaceSelection(rootEl, text);
+    const finish = () => {
+      const flat2 = flatten(rootEl);
+      setSelection(rootEl, flat2, selStart, selStart + Math.max(0, selLength));
+      if (args.formatCommand) {
+        try { rootEl.ownerDocument.execCommand(String(args.formatCommand), false, null); } catch (e) { /* unsupported */ }
+      }
+      return null;
+    };
+
+    if (blockLength === 0 && !text.length) return finish();
+    if (clickCaret) return replaceByClick(rootEl, blockStart, blockLength, text).then(finish);
+
+    const flat = flatten(rootEl);
+    setSelection(rootEl, flat, blockStart, blockStart + Math.max(0, blockLength));
+    replaceSelection(rootEl, text);
+    return finish();
+  }
+
+  // --- click-caret editors (Word Online) -------------------------------------
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  /** Viewport point that puts the editor's caret at index when clicked. */
+  function caretPoint(rootEl, flat, index) {
+    const doc = rootEl.ownerDocument;
+    const rectOfChar = i => {
+      const p = pointAt(flat, i);
+      if (!p || p.node.nodeType !== 3 || p.offset >= p.node.data.length) return null;
+      const r = doc.createRange();
+      r.setStart(p.node, p.offset); r.setEnd(p.node, p.offset + 1);
+      const rs = r.getClientRects ? r.getClientRects() : [];
+      return rs.length ? rs[0] : null;
+    };
+    // right half of the character before the index -> caret lands behind it
+    let prev = index > 0 ? rectOfChar(index - 1) : null;
+    if (prev && flat.text[index - 1] !== "\n" && flat.text[index - 1] !== "\r") {
+      return { x: prev.right - Math.min(2, prev.width / 4), y: prev.top + prev.height / 2 };
     }
+    const next = rectOfChar(index);
+    if (next) return { x: next.left + Math.min(1, next.width / 4), y: next.top + next.height / 2 };
+    const r = rootEl.getBoundingClientRect();
+    return { x: r.left + 2, y: r.top + 2 };
+  }
 
-    const flat2 = flatten(rootEl);
-    setSelection(rootEl, flat2, selStart, selStart + Math.max(0, selLength));
+  function syntheticClick(rootEl, pt) {
+    const doc = rootEl.ownerDocument, win = doc.defaultView;
+    let target = doc.elementFromPoint ? doc.elementFromPoint(pt.x, pt.y) : null;
+    if (!target || !rootEl.contains(target)) target = rootEl;
+    const base = { clientX: pt.x, clientY: pt.y, screenX: pt.x, screenY: pt.y, bubbles: true,
+      cancelable: true, composed: true, button: 0, view: win };
+    const P = win.PointerEvent || win.MouseEvent;
+    target.dispatchEvent(new P("pointerdown", Object.assign({ pointerType: "mouse", isPrimary: true, buttons: 1 }, base)));
+    target.dispatchEvent(new win.MouseEvent("mousedown", Object.assign({ buttons: 1, detail: 1 }, base)));
+    target.dispatchEvent(new P("pointerup", Object.assign({ pointerType: "mouse", isPrimary: true, buttons: 0 }, base)));
+    target.dispatchEvent(new win.MouseEvent("mouseup", Object.assign({ buttons: 0, detail: 1 }, base)));
+    target.dispatchEvent(new win.MouseEvent("click", Object.assign({ buttons: 0, detail: 1 }, base)));
+  }
 
-    if (args.formatCommand) {
-      try { rootEl.ownerDocument.execCommand(String(args.formatCommand), false, null); } catch (e) { /* unsupported */ }
+  async function replaceByClick(rootEl, blockStart, blockLength, text) {
+    const doc = rootEl.ownerDocument;
+    const steps = [];
+    let flat = flatten(rootEl);
+    const end = Math.min(blockStart + Math.max(0, blockLength), flat.text.length);
+    // characters the editor deletes one by one: a line break (CRLF in our text) is one step
+    const toDelete = flat.text.slice(blockStart, end).replace(/\r\n/g, "\n").length;
+    syntheticClick(rootEl, caretPoint(rootEl, flat, end));
+    await sleep(120);
+    flat = flatten(rootEl);
+    setSelection(rootEl, flat, end, end);
+    steps.push("click@" + end);
+    let ok = true;
+    for (let i = 0; i < toDelete && ok; i++) ok = doc.execCommand("delete", false);
+    if (toDelete) steps.push("delete x" + toDelete + ":" + ok);
+    if (text) {
+      const parts = text.split("\n");
+      parts.forEach((part, i) => {
+        if (i > 0) steps.push("paragraph:" + doc.execCommand("insertParagraph", false));
+        if (part) steps.push("insertText:" + doc.execCommand("insertText", false, part));
+      });
     }
-    return null;
+    await sleep(30);
+    lastPath = steps.join(" ");
   }
 
   function getCharacterRectangle(el, args) {

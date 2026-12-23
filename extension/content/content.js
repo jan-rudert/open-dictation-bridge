@@ -142,8 +142,7 @@
       args: msg.fn === "makeChanges" ? JSON.stringify(msg.args) : "",
       before: msg.fn === "makeChanges" ? readText() : undefined
     } : null;
-    try {
-      const result = fn(el, msg.args);
+    const done = result => {
       if (record) {
         if (msg.fn === "getChanges") record.result = JSON.stringify(result);
         else {
@@ -154,10 +153,18 @@
         editHistory.push(record);
         if (editHistory.length > 12) editHistory.shift();
       }
-      return Promise.resolve({ result });
-    } catch (e) {
+      return { result };
+    };
+    const fail = e => {
       if (record) { record.error = String(e && e.message || e); editHistory.push(record); }
-      return Promise.resolve({ error: String(e && e.message || e) });
+      return { error: String(e && e.message || e) };
+    };
+    try {
+      const result = fn(el, msg.args);
+      if (result && typeof result.then === "function") return result.then(done, fail);
+      return Promise.resolve(done(result));
+    } catch (e) {
+      return Promise.resolve(fail(e));
     }
   });
 
