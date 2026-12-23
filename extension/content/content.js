@@ -131,12 +131,32 @@
     }
     const fn = ed.impl[msg.fn];
     if (typeof fn !== "function") return Promise.resolve({ error: "unknown call " + msg.fn });
+    const readText = () => {
+      try { return ed.impl === ODB.richtext ? ODB.richtext._flatten(ODB.richtext.editingHost(el)).text : (el.value || ""); }
+      catch (e) { return "?"; }
+    };
+    const record = (msg.fn === "getChanges" || msg.fn === "makeChanges") ? {
+      t: new Date().toLocaleTimeString(), fn: msg.fn,
+      args: msg.fn === "makeChanges" ? JSON.stringify(msg.args) : "",
+      before: msg.fn === "makeChanges" ? readText() : undefined
+    } : null;
     try {
-      return Promise.resolve({ result: fn(el, msg.args) });
+      const result = fn(el, msg.args);
+      if (record) {
+        if (msg.fn === "getChanges") record.result = JSON.stringify(result);
+        else record.after = readText();
+        editHistory.push(record);
+        if (editHistory.length > 12) editHistory.shift();
+      }
+      return Promise.resolve({ result });
     } catch (e) {
+      if (record) { record.error = String(e && e.message || e); editHistory.push(record); }
       return Promise.resolve({ error: String(e && e.message || e) });
     }
   });
+
+  // Last editor calls from Dragon, kept in memory only; shown only by the field diagnosis.
+  const editHistory = [];
 
   /**
    * Diagnostics for online word processors: insert a marker text into the focused editable
@@ -200,6 +220,12 @@
       textLength: flatText.length,
       selection: sel,
       text: flatText.replace(/\r\n/g, "\u23ce\n"),
+      history: editHistory.map(h => h.t + " " + h.fn +
+        (h.args ? "\n  Auftrag: " + h.args : "") +
+        (h.result ? "\n  Antwort: " + h.result : "") +
+        (h.before !== undefined ? "\n  vorher:  " + JSON.stringify(h.before) : "") +
+        (h.after !== undefined ? "\n  nachher: " + JSON.stringify(h.after) : "") +
+        (h.error ? "\n  Fehler: " + h.error : "")).join("\n"),
       structure: lines.join("\n")
     };
   }

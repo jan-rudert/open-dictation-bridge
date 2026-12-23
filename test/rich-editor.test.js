@@ -59,4 +59,11 @@ t("Google Docs / Word Online stay in simple dictation mode", () => {
   assert.strictEqual(mk("https://miro.com/app/board/x"), true);
   assert.strictEqual(mk("https://mail.google.com/"), true);
 });
+t("Word Online: end-of-paragraph mark (span.EOP) is not counted", () => {
+  const box = d.createElement("div"); box.setAttribute("contenteditable", "true");
+  box.innerHTML = '<p class="Paragraph"><span class="TextRun"><span class="NormalTextRun">Das ist ein Test.</span><span class="NormalTextRun">\u00a0</span></span><span class="EOP">\u00a0</span></p><p class="Paragraph"><span class="TextRun"><span class="NormalTextRun">Zwei</span></span><span class="EOP">\u00a0</span></p>';
+  d.body.appendChild(box);
+  assert.strictEqual(R._flatten(box).text, "Das ist ein Test. \r\nZwei");
+  box.remove();
+});
 console.log(`\n${pass} tests passed`);

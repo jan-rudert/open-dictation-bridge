@@ -34,7 +34,8 @@ browser.runtime.sendMessage({ type: "odb-test-result" }).then(r => {
       ? r.results.map(x => x.text === undefined ? JSON.stringify(x)
         : "Rahmen: " + x.frame + "  Feld: " + x.host + "\nTextlänge: " + x.textLength +
           "  Auswahl: " + JSON.stringify(x.selection) + "\n--- Text ---\n" + x.text +
-          "\n--- Aufbau ---\n" + x.structure).join("\n\n")
+          "\n--- Aufbau ---\n" + x.structure +
+          "\n--- Letzte Änderungen von Dragon ---\n" + (x.history || "(keine)")).join("\n\n")
       : "kein fokussiertes Feld gefunden");
     d.textContent = txt;
     d.parentElement.open = true;

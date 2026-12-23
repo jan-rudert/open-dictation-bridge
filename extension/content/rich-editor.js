@@ -103,6 +103,11 @@
    *   points[i] = DOM position {node, offset} just before character i (points[text.length] = end)
    *   starts / ends: node -> string index where the node begins / ends
    */
+  // Word Online marks every paragraph end with an invisible <span class="EOP">&nbsp;</span>.
+  function isEndOfParagraphMark(el) {
+    return !!(el.classList && el.classList.contains("EOP"));
+  }
+
   function flatten(rootEl) {
     const win = rootEl.ownerDocument.defaultView;
     let text = "";
@@ -149,7 +154,7 @@
       }
       if (node.nodeType !== 1) return;
       const el = node;
-      if (el !== rootEl && (SKIP_TAGS.has(el.tagName) || isHidden(el, win))) {
+      if (el !== rootEl && (SKIP_TAGS.has(el.tagName) || isHidden(el, win) || isEndOfParagraphMark(el))) {
         starts.set(el, text.length);
         ends.set(el, text.length);
         return;
