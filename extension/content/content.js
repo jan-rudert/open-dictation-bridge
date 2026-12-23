@@ -227,6 +227,26 @@
       }
     };
     walk(host, 0);
+    // surroundings: where are the other paragraphs? (Word keeps only the current one editable)
+    const desc = n => n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") +
+      (typeof n.className === "string" && n.className.trim() ? "." + n.className.trim().split(/\s+/).slice(0, 3).join(".") : "");
+    const around = [];
+    let a = host, depth = 0;
+    while (a && a.nodeType === 1 && depth < 10) {
+      around.push(desc(a) + "  Kinder:" + a.childElementCount + "  p:" + a.querySelectorAll("p").length +
+        "  Textlänge:" + (a.textContent || "").length);
+      a = a.parentElement; depth++;
+    }
+    const count = sel => { try { return document.querySelectorAll(sel).length; } catch (e) { return "?"; } };
+    around.push("Dokument gesamt: p=" + count("p") + "  p.Paragraph=" + count("p.Paragraph") +
+      "  [class*=Paragraph]=" + count("[class*=Paragraph]") + "  .OutlineElement=" + count(".OutlineElement") +
+      "  [contenteditable]=" + count("[contenteditable]") + "  iframe=" + count("iframe") +
+      "  Textlänge body=" + (document.body ? document.body.textContent.length : 0));
+    // text snippets of paragraph-like elements outside the field (first 8)
+    const outside = Array.from(document.querySelectorAll("p, [class*=Paragraph]"))
+      .filter(n => !host.contains(n)).slice(0, 8)
+      .map(n => desc(n) + ": " + JSON.stringify((n.textContent || "").slice(0, 40)));
+    lines.push("--- Umgebung ---", ...around, "--- Absätze außerhalb des Felds ---", ...(outside.length ? outside : ["(keine)"]));
     return {
       frame: location.hostname,
       host: host.tagName.toLowerCase() + (host.id ? "#" + host.id : "") + " (" + how + ")",

@@ -389,6 +389,11 @@
     };
     // right half of the character before the index -> caret lands behind it
     let prev = index > 0 ? rectOfChar(index - 1) : null;
+    const atLineEnd = index >= flat.text.length || flat.text[index] === "\r" || flat.text[index] === "\n";
+    if (prev && atLineEnd && flat.text[index - 1] !== "\n" && flat.text[index - 1] !== "\r") {
+      // end of a line: click clearly right of the last character (a narrow "." is easy to miss)
+      return { x: prev.right + 12, y: prev.top + prev.height / 2 };
+    }
     if (prev && flat.text[index - 1] !== "\n" && flat.text[index - 1] !== "\r") {
       return { x: prev.right - Math.min(2, prev.width / 4), y: prev.top + prev.height / 2 };
     }
