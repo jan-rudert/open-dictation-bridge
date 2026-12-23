@@ -27,6 +27,22 @@ browser.runtime.sendMessage({ type: "odb-status" }).then(s => {
   document.getElementById("copy").onclick = () => navigator.clipboard.writeText(text);
 });
 
+browser.runtime.sendMessage({ type: "odb-test-result" }).then(r => {
+  const out = document.getElementById("testResult");
+  if (!r) { out.textContent = "(noch kein Test)"; return; }
+  if (r.pending) { out.textContent = "Test läuft …"; return; }
+  out.textContent = "Test um " + r.at + ":\n" + (r.results.length
+    ? r.results.map(x => JSON.stringify(x)).join("\n")
+    : "kein fokussiertes Feld gefunden");
+});
+document.getElementById("testInsert").onclick = () => {
+  browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+    browser.runtime.sendMessage({ type: "odb-test-insert", tabId: tabs[0].id });
+    document.getElementById("testResult").textContent = "Jetzt ins Dokument klicken …";
+    setTimeout(() => window.close(), 600);
+  });
+};
+
 browser.tabs.query({ active: true, currentWindow: true })
   .then(tabs => browser.runtime.sendMessage({ type: "odb-commands", tabId: tabs[0] && tabs[0].id }))
   .then(r => {

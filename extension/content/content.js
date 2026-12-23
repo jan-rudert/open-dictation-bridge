@@ -109,6 +109,8 @@
       case "odb-clear-numbers":
         ODB.clickables.clearNumbers();
         return Promise.resolve(true);
+      case "odb-test-insert":
+        return Promise.resolve(testInsert(msg.text));
     }
     if (msg.type !== "odb-editor") return;
     // Use the field that has focus now; it may be a fresh copy of the one Dragon knows
@@ -135,6 +137,31 @@
       return Promise.resolve({ error: String(e && e.message || e) });
     }
   });
+
+  /**
+   * Diagnostics for online word processors: insert a marker text into the focused editable
+   * element of this frame by the browser's editing command and report what happened.
+   */
+  function testInsert(text) {
+    const el = deepActiveElement();
+    const info = {
+      frame: (location.hostname || location.href).slice(0, 60),
+      isTop,
+      focused: document.hasFocus(),
+      tag: el ? el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") +
+        (el.className && typeof el.className === "string" ? "." + el.className.split(/\s+/).slice(0, 2).join(".") : "") : null,
+      editable: !!el && (el.isContentEditable || document.designMode === "on" ||
+        (el.tagName === "TEXTAREA") || (el.tagName === "INPUT")),
+      inserted: false,
+      changed: null
+    };
+    if (!info.editable) return info;
+    const before = el.isContentEditable || document.designMode === "on" ? (el.textContent || "").length : (el.value || "").length;
+    try { info.inserted = document.execCommand("insertText", false, text); } catch (e) { info.error = String(e); }
+    const after = el.isContentEditable || document.designMode === "on" ? (el.textContent || "").length : (el.value || "").length;
+    info.changed = after - before;
+    return info;
+  }
 
   // Any real mouse / keyboard action cancels shown numbers
   const userInteraction = ev => {

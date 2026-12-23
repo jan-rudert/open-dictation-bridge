@@ -48,6 +48,7 @@ let reconnectTimer = null;
 let engine = { state: null, langId: null, appVersion: null };
 let strings = Object.assign({}, DEFAULT_STRINGS);
 let nextCommandId = 1000;
+let lastInsertTest = null;
 
 // ---------------------------------------------------------------------------
 // Logging (never logs field contents, only sizes)
@@ -484,6 +485,27 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       names: Array.from(new Set(names)).sort((a, b) => a.localeCompare(b, "de")),
       editor: page && page.editorId ? (page.editorNatText ? "einfacher Diktiermodus" : "Full Text Control") : "kein Textfeld aktiv"
     });
+  }
+  if (msg.type === "odb-test-insert") {
+    const tabId = msg.tabId;
+    const page = pages.get(tabId);
+    const frameIds = page ? Array.from(page.frames) : [0];
+    lastInsertTest = { pending: true, results: [] };
+    setTimeout(async () => {
+      const results = [];
+      for (const fid of frameIds) {
+        try {
+          const r = await withTimeout(sendToFrame(tabId, fid, { type: "odb-test-insert", text: " [ODB-Test] " }), 1000);
+          if (r && (r.focused || r.editable)) results.push(Object.assign({ frameId: fid }, r));
+        } catch (e) { /* frame gone */ }
+      }
+      lastInsertTest = { pending: false, at: new Date().toLocaleTimeString(), results };
+      log("insert test:", JSON.stringify(results));
+    }, 4000);
+    return Promise.resolve(true);
+  }
+  if (msg.type === "odb-test-result") {
+    return Promise.resolve(lastInsertTest);
   }
   if (msg.type === "odb-set-debug") {
     debugEnabled = !!msg.enabled;
