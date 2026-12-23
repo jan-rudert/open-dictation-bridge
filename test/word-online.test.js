@@ -22,6 +22,14 @@ d.execCommand = (cmd, ui, val) => {
     r.deleteContents(); const n = d.createTextNode(val); r.insertNode(n);
     r.setStartAfter(n); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); return true;
   }
+  if (cmd === "insertParagraph") {
+    let n = r.startContainer; while (n && !(n.nodeType === 1 && n.tagName === "P")) n = n.parentNode;
+    const np = d.createElement("p"); np.className = "Paragraph";
+    np.innerHTML = '<span class="EOP">\u00a0</span>';
+    n.after(np);
+    const nr = d.createRange(); nr.setStart(np, 0); nr.collapse(true); sel.removeAllRanges(); sel.addRange(nr);
+    return true;
+  }
   return false;
 };
 w.eval(fs.readFileSync(SRC + "content/rich-editor.js", "utf8"));
@@ -72,6 +80,18 @@ console.log("rich-editor.js (Word Online mode)");
     const pt = R._caretPoint(box, flat, flat.text.length);
     assert.deepStrictEqual([pt.x, pt.y], [101, 48]);   // third paragraph (top 40) + 8
     box.remove();
+  });
+  await t("neuer Absatz: two paragraphs, caret reported in the new empty line, next sentence lands there", async () => {
+    ed.innerHTML = '<p class="Paragraph"><span class="TextRun"><span class="NormalTextRun">Erster Satz.</span></span><span class="EOP">\u00a0</span></p>';
+    calls.length = 0;
+    await R.makeChanges(ed, { blockStart: 12, blockLength: 0, text: "\r\n\r\n", selStart: 16, selLength: 0 });
+    assert.strictEqual(R._flatten(ed).text, "Erster Satz.\r\n\r\n");
+    assert.deepStrictEqual(calls, ["insertParagraph", "insertParagraph"]);
+    const c = R.getChanges(ed);
+    assert.strictEqual(c.selStart, 16, "caret in the new line, not at the end of the first");
+    await R.makeChanges(ed, { blockStart: 16, blockLength: 0, text: "Zweiter Satz.", selStart: 29, selLength: 0 });
+    assert.strictEqual(R._flatten(ed).text, "Erster Satz.\r\n\r\nZweiter Satz.");
+    assert.strictEqual(ed.querySelectorAll("p")[2].textContent.startsWith("Zweiter"), true);
   });
   console.log(`\n${pass} tests passed`);
 })().catch(e => { console.error(e); process.exit(1); });

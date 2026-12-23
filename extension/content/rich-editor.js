@@ -198,6 +198,9 @@
 
       if (block) flushBreak();
       starts.set(el, text.length);
+      // a new line starts inside this block (matters for empty lines: the caret belongs here,
+      // not at the end of the previous line)
+      if (block) last = { node: el, offset: 0 };
       if (!el.firstChild && el !== rootEl) last = { node: el, offset: 0 };
       for (let c = el.firstChild; c; c = c.nextSibling) visit(c);
       ends.set(el, text.length);
@@ -418,11 +421,25 @@
     for (let i = 0; i < toDelete && ok; i++) ok = doc.execCommand("delete", false);
     if (toDelete) steps.push("delete x" + toDelete + ":" + ok);
     if (text) {
+      // one paragraph at a time; after each, click into the new line so the editor's caret is there
+      let pos = blockStart;
       const parts = text.split("\n");
-      parts.forEach((part, i) => {
-        if (i > 0) steps.push("paragraph:" + doc.execCommand("insertParagraph", false));
-        if (part) steps.push("insertText:" + doc.execCommand("insertText", false, part));
-      });
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) {
+          steps.push("paragraph:" + doc.execCommand("insertParagraph", false));
+          await sleep(100);
+          pos += EOL.length;
+          flat = flatten(rootEl);
+          syntheticClick(rootEl, caretPoint(rootEl, flat, pos));
+          await sleep(100);
+          setSelection(rootEl, flatten(rootEl), pos, pos);
+          steps.push("click@" + pos);
+        }
+        if (parts[i]) {
+          steps.push("insertText:" + doc.execCommand("insertText", false, parts[i]));
+          pos += parts[i].length;
+        }
+      }
     }
     await sleep(30);
     lastPath = steps.join(" ");
