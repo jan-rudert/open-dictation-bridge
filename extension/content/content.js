@@ -110,7 +110,7 @@
         ODB.clickables.clearNumbers();
         return Promise.resolve(true);
       case "odb-test-insert":
-        return Promise.resolve(testInsert(msg.text));
+        return Promise.resolve(testInsert());
     }
     if (msg.type !== "odb-editor") return;
     // Use the field that has focus now; it may be a fresh copy of the one Dragon knows
@@ -142,7 +142,7 @@
    * Diagnostics for online word processors: insert a marker text into the focused editable
    * element of this frame by the browser's editing command and report what happened.
    */
-  function testInsert(text) {
+  function testInsert() {
     const el = deepActiveElement();
     const info = {
       frame: (location.hostname || location.href).slice(0, 60),
@@ -152,14 +152,43 @@
         (el.className && typeof el.className === "string" ? "." + el.className.split(/\s+/).slice(0, 2).join(".") : "") : null,
       editable: !!el && (el.isContentEditable || document.designMode === "on" ||
         (el.tagName === "TEXTAREA") || (el.tagName === "INPUT")),
-      inserted: false,
-      changed: null
+      methods: {}
     };
     if (!info.editable) return info;
-    const before = el.isContentEditable || document.designMode === "on" ? (el.textContent || "").length : (el.value || "").length;
-    try { info.inserted = document.execCommand("insertText", false, text); } catch (e) { info.error = String(e); }
-    const after = el.isContentEditable || document.designMode === "on" ? (el.textContent || "").length : (el.value || "").length;
-    info.changed = after - before;
+    const win = window;
+    const len = () => (el.isContentEditable || document.designMode === "on" ? (el.textContent || "") : (el.value || "")).length;
+    const attempt = (name, fn) => {
+      const before = len();
+      let r;
+      try { r = fn(); } catch (e) { r = "error: " + e.message; }
+      info.methods[name] = { returned: r, fieldChanged: len() - before };
+    };
+    // [P] paste event with clipboard data
+    attempt("P_paste", () => {
+      const dt = new win.DataTransfer();
+      dt.setData("text/plain", " [P] ");
+      return el.dispatchEvent(new win.ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    // [K] individual key presses
+    attempt("K_keys", () => {
+      let ok = true;
+      for (const ch of " [K] ") {
+        const code = ch.charCodeAt(0);
+        const init = { key: ch, char: ch, charCode: code, keyCode: code, which: code, bubbles: true, cancelable: true, composed: true };
+        el.dispatchEvent(new win.KeyboardEvent("keydown", init));
+        ok = el.dispatchEvent(new win.KeyboardEvent("keypress", init)) && ok;
+        el.dispatchEvent(new win.KeyboardEvent("keyup", init));
+      }
+      return ok;
+    });
+    // [B] beforeinput / input events
+    attempt("B_beforeinput", () => {
+      const a = el.dispatchEvent(new win.InputEvent("beforeinput", { inputType: "insertText", data: " [B] ", bubbles: true, cancelable: true, composed: true }));
+      el.dispatchEvent(new win.InputEvent("input", { inputType: "insertText", data: " [B] ", bubbles: true, composed: true }));
+      return a;
+    });
+    // [E] browser editing command (first test)
+    attempt("E_execCommand", () => document.execCommand("insertText", false, " [E] "));
     return info;
   }
 
