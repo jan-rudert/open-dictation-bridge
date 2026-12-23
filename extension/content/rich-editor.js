@@ -312,6 +312,7 @@
     const blockLength = args.blockLength | 0;
     const selStart = args.selStart | 0;
     const selLength = args.selLength | 0;
+    lastPath = "selection only";
 
     if (blockLength !== 0 || text.length) {
       const flat = flatten(rootEl);
@@ -383,6 +384,8 @@
     getCharacterRectangle,
     getLineParagraphTerminators,
     _flatten: flatten,
-    _lastPath: () => lastPath
+    _lastPath: () => lastPath,
+    _setSelection: setSelection,
+    _pointAt: pointAt
   };
 })(typeof window !== "undefined" ? window : globalThis);

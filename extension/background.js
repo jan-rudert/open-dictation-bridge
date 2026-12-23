@@ -48,6 +48,7 @@ let reconnectTimer = null;
 let engine = { state: null, langId: null, appVersion: null };
 let strings = Object.assign({}, DEFAULT_STRINGS);
 let nextCommandId = 1000;
+let lastReplaceTest = null;
 let lastInsertTest = null;
 
 // ---------------------------------------------------------------------------
@@ -507,6 +508,23 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       else log("insert test:", JSON.stringify(results));
     }, diag ? 3000 : 4000);
     return Promise.resolve(true);
+  }
+  if (msg.type === "odb-test-replace") {
+    const tabId = msg.tabId;
+    const page = pages.get(tabId);
+    const frameIds = page ? Array.from(page.frames) : [0];
+    lastReplaceTest = { pending: true };
+    setTimeout(async () => {
+      const answers = await Promise.all(frameIds.map(fid =>
+        withTimeout(sendToFrame(tabId, fid, { type: "odb-test-replace" }), 15000).then(r => r, () => null)));
+      const results = answers.filter(r => r && r.steps);
+      lastReplaceTest = { pending: false, at: new Date().toLocaleTimeString(), results };
+      log("replace test:", results.length, "frame(s), text not logged");
+    }, 3000);
+    return Promise.resolve(true);
+  }
+  if (msg.type === "odb-replace-result") {
+    return Promise.resolve(lastReplaceTest);
   }
   if (msg.type === "odb-test-result") {
     return Promise.resolve(lastInsertTest);

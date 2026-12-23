@@ -74,3 +74,24 @@ browser.tabs.query({ active: true, currentWindow: true })
     document.getElementById("cmds").textContent = text;
     document.getElementById("copyCmds").onclick = () => navigator.clipboard.writeText(text);
   });
+
+browser.runtime.sendMessage({ type: "odb-replace-result" }).then(r => {
+  const out = document.getElementById("replResult");
+  if (!r) return;
+  const txt = r.pending ? "Ersetz-Test läuft …" : "Ersetz-Test um " + r.at + ":\n" + (r.results.length
+    ? r.results.map(x => "Start: " + x.start + "\n" + x.steps.map(st =>
+        st.name + ": " + (st.ergebnis || st.result) + "\n  " + (st.note || "") +
+        (st.direkt ? "\n  direkt:   " + st.direkt + "\n  nach 1,5 s: " + st.nach_1_5s : "")).join("\n") +
+        "\nEnde: " + x.end).join("\n\n")
+    : "kein Textfeld gefunden");
+  out.textContent = txt;
+  out.parentElement.open = true;
+  document.getElementById("copyRepl").onclick = () => navigator.clipboard.writeText(txt);
+});
+document.getElementById("replBtn").onclick = () => {
+  browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+    browser.runtime.sendMessage({ type: "odb-test-replace", tabId: tabs[0].id });
+    document.getElementById("replResult").textContent = "Jetzt in den Text klicken …";
+    setTimeout(() => window.close(), 600);
+  });
+};

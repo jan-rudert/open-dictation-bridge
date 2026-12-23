@@ -111,6 +111,8 @@
         return Promise.resolve(true);
       case "odb-test-insert":
         return Promise.resolve(msg.diag ? diagnoseField() : testInsert());
+      case "odb-test-replace":
+        return replaceProbe();
     }
     if (msg.type !== "odb-editor") return;
     // Use the field that has focus now; it may be a fresh copy of the one Dragon knows
@@ -234,6 +236,89 @@
         (h.error ? "\n  Fehler: " + h.error : "")).join("\n"),
       structure: lines.join("\n")
     };
+  }
+
+  /**
+   * Replace test (popup button) for Word Online: needs the words "eins zwei drei" in the
+   * document. Tries three ways to make the editor accept a replacement of a selected word,
+   * and reports the text 1.5 s after each attempt (Word reverts edits it did not accept).
+   */
+  async function replaceProbe() {
+    const R = ODB.richtext;
+    let el = deepActiveElement();
+    if (!el || !el.isContentEditable) {
+      el = document.querySelector("#WACViewPanel_EditingElement") ||
+        Array.from(document.querySelectorAll("[contenteditable]")).find(c => c.isContentEditable);
+    }
+    if (!el || !el.isContentEditable) return { frame: location.hostname, editable: false };
+    const host = R.editingHost(el);
+    const win = window, doc = document;
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const text = () => R._flatten(host).text.replace(/\r\n/g, " | ");
+    const find = word => {
+      const flat = R._flatten(host);
+      const i = flat.text.indexOf(word);
+      return i < 0 ? null : { flat, start: i, end: i + word.length };
+    };
+    const rectAt = (flat, index) => {
+      const p = R._pointAt(flat, index);
+      const range = doc.createRange();
+      range.setStart(p.node, p.offset); range.collapse(true);
+      const rs = range.getClientRects();
+      const r = rs.length ? rs[0] : range.getBoundingClientRect();
+      return { x: r.left + 1, y: r.top + r.height / 2 };
+    };
+    const mouse = (type, pt, buttons) => {
+      const target = doc.elementFromPoint(pt.x, pt.y) || host;
+      const init = { clientX: pt.x, clientY: pt.y, bubbles: true, cancelable: true, composed: true, button: 0, buttons, view: win };
+      const P = win.PointerEvent || win.MouseEvent;
+      if (type !== "click") target.dispatchEvent(new P(type.replace("mouse", "pointer"), Object.assign({ pointerType: "mouse", isPrimary: true }, init)));
+      target.dispatchEvent(new win.MouseEvent(type, init));
+    };
+    const key = (type, k, code) => host.dispatchEvent(new win.KeyboardEvent(type,
+      { key: k, code: k, keyCode: code, which: code, bubbles: true, cancelable: true, composed: true }));
+    const out = { frame: location.hostname, start: text(), steps: [] };
+    const step = async (name, word, marker, fn) => {
+      const f = find(word);
+      if (!f) { out.steps.push({ name, result: "Wort \"" + word + "\" nicht gefunden" }); return; }
+      let note = "";
+      try { note = await fn(f, marker) || ""; } catch (e) { note = "Fehler: " + e.message; }
+      const right = text();
+      await sleep(1500);
+      const later = text();
+      out.steps.push({ name, note, direkt: right, nach_1_5s: later,
+        ergebnis: later.includes(marker) ? "BLEIBT" : (right.includes(marker) ? "zurückgenommen" : "nicht eingefügt") });
+    };
+    // A: select by script, then a Shift key-up and a mouse-up as a nudge, then delete + insert
+    await step("A Auswahl + Anstoß", "eins", "[A]", async (f, m) => {
+      R._setSelection(host, f.flat, f.start, f.end);
+      key("keyup", "Shift", 16);
+      host.dispatchEvent(new win.MouseEvent("mouseup", { bubbles: true, view: win }));
+      await sleep(150);
+      return "delete:" + doc.execCommand("delete", false) + " insert:" + doc.execCommand("insertText", false, m);
+    });
+    // B: synthetic click behind the word, then Backspace keys, then insert
+    await step("B Klick + Rücktaste", "zwei", "[B]", async (f, m) => {
+      const pt = rectAt(f.flat, f.end);
+      mouse("mousedown", pt, 1); mouse("mouseup", pt, 0); mouse("click", pt, 0);
+      await sleep(150);
+      R._setSelection(host, R._flatten(host), f.end, f.end);
+      for (let i = 0; i < f.end - f.start; i++) { key("keydown", "Backspace", 8); key("keyup", "Backspace", 8); }
+      await sleep(150);
+      const afterBs = text();
+      return "nach Rücktasten: " + afterBs + " / insert:" + doc.execCommand("insertText", false, m);
+    });
+    // C: synthetic mouse drag over the word, then delete + insert
+    await step("C Mausziehen", "drei", "[C]", async (f, m) => {
+      const a = rectAt(f.flat, f.start), b = rectAt(f.flat, f.end);
+      mouse("mousedown", a, 1); mouse("mousemove", b, 1); mouse("mouseup", b, 0);
+      await sleep(150);
+      R._setSelection(host, R._flatten(host), f.start, f.end);
+      await sleep(100);
+      return "delete:" + doc.execCommand("delete", false) + " insert:" + doc.execCommand("insertText", false, m);
+    });
+    out.end = text();
+    return out;
   }
 
   function testInsert() {
