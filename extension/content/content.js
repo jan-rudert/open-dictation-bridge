@@ -53,6 +53,7 @@
   function findEditor() {
     const el = deepActiveElement();
     if (el && ODB.plaintext.isSupported(el)) return { el, natText: false, impl: ODB.plaintext };
+    if (el && ODB.buffer.isSupported(el)) return { el, natText: false, impl: ODB.buffer };
     if (el && ODB.richtext.isEditable(el)) {
       const host = ODB.richtext.editingHost(el);
       return ODB.richtext.supportsFullText(host)
@@ -120,7 +121,8 @@
     let ed = findEditor();
     if (!ed && current && current.isConnected) {
       ed = currentNatText ? { el: current, natText: true, impl: null }
-        : { el: current, natText: false, impl: ODB.plaintext.isSupported(current) ? ODB.plaintext : ODB.richtext };
+        : { el: current, natText: false, impl: ODB.plaintext.isSupported(current) ? ODB.plaintext
+            : ODB.buffer.isSupported(current) ? ODB.buffer : ODB.richtext };
     }
     if (!ed) return Promise.resolve({ error: "editor no longer focused", retry: true });
     const el = ed.el;
@@ -134,6 +136,7 @@
     const fn = ed.impl[msg.fn];
     if (typeof fn !== "function") return Promise.resolve({ error: "unknown call " + msg.fn });
     const readText = () => {
+      if (ed.impl === ODB.buffer) return ODB.buffer._state().buf;
       try { return ed.impl === ODB.richtext ? ODB.richtext._flatten(ODB.richtext.contentRoot(el)).text : (el.value || ""); }
       catch (e) { return "?"; }
     };
@@ -148,6 +151,7 @@
         else {
           record.after = readText();
           if (ed.impl === ODB.richtext) record.path = ODB.richtext._lastPath();
+          if (ed.impl === ODB.buffer) record.path = ODB.buffer._lastPath();
           setTimeout(() => { record.later = readText(); }, 1000);
         }
         editHistory.push(record);
