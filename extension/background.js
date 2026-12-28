@@ -228,6 +228,14 @@ function onHostMessage(msg) {
         log("bad engineStateChanged payload");
       }
       updateBadge();
+      // Dragon is ready for this page only now: an active field reported before (e.g. right after
+      // a reload) is ignored by Dragon, so report it again.
+      if (page && page.editorId) {
+        request(tabId, "setDictationActive", { active: true, useNatText: !!page.editorNatText });
+        request(tabId, "setActiveURL", { url: page.url });
+        request(tabId, "onUserInteraction", { jsonData: JSON.stringify({ type: "activateEditor" }) });
+        log("editor re-reported after engine state");
+      }
       return; // no answer expected
     }
     case "getSuspendState":
