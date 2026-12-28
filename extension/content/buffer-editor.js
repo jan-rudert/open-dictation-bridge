@@ -33,13 +33,29 @@
   function reset() { buf = ""; selStart = selLength = caret = 0; }
 
   // The user clicked or typed: the buffer no longer describes the caret's surroundings.
+  // Only a click or a key that moves the caret or edits around it invalidates the buffer.
+  // Other real keys (Dragon presses Escape, Shift, Ctrl… for its own commands) do not;
+  // characters the user types are added to the buffer at the caret.
+  const RESET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End",
+    "PageUp", "PageDown", "Enter", "Backspace", "Delete", "Tab"]);
   function watch(doc) {
-    const onUser = e => { if (e.isTrusted) reset(); };
     try {
-      doc.addEventListener("mousedown", onUser, true);
-      doc.addEventListener("keydown", onUser, true);
+      doc.addEventListener("mousedown", e => { if (e.isTrusted) { reset(); lastReset = "click"; } }, true);
+      doc.addEventListener("keydown", e => {
+        if (!e.isTrusted) return;
+        if (RESET_KEYS.has(e.key) || ((e.ctrlKey || e.metaKey) && /^[axvzy]$/i.test(e.key))) {
+          reset(); lastReset = "key " + e.key;
+        }
+      }, true);
+      doc.addEventListener("keypress", e => {
+        if (!e.isTrusted || !e.charCode || e.ctrlKey || e.metaKey || e.altKey) return;
+        const ch = String.fromCharCode(e.charCode);
+        buf = buf.slice(0, caret) + ch + buf.slice(caret);
+        caret++; selStart = caret; selLength = 0;
+      }, true);
     } catch (e) { /* not accessible */ }
   }
+  let lastReset = "";
   if (typeof document !== "undefined") {
     watch(document);
     try { if (global.parent && global.parent !== global) watch(global.parent.document); } catch (e) { /* cross-origin */ }
@@ -149,6 +165,6 @@
     getLineParagraphTerminators,
     _reset: reset,
     _state: () => ({ buf, selStart, selLength, caret }),
-    _lastPath: () => lastPath
+    _lastPath: () => lastPath + (lastReset ? " (Puffer zuletzt geleert: " + lastReset + ")" : "")
   };
 })(typeof window !== "undefined" ? window : globalThis);
