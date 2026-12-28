@@ -87,11 +87,13 @@
     fire(target, "keyup", { key: ch, keyCode: kc, which: kc });
   }
 
+  // Like real Firefox: no keypress for arrows and Backspace (a keypress with code 37 would be
+  // read as "%"); Enter gets a keypress with keyCode and charCode 13.
   function pressKey(target, name, times) {
     const kc = KEYS[name];
     for (let i = 0; i < times; i++) {
       fire(target, "keydown", { key: name, code: name, keyCode: kc, which: kc });
-      fire(target, "keypress", { key: name, code: name, keyCode: kc, which: kc, charCode: 0 });
+      if (name === "Enter") fire(target, "keypress", { key: name, code: name, keyCode: 13, which: 13, charCode: 13 });
       fire(target, "keyup", { key: name, code: name, keyCode: kc, which: kc });
     }
   }

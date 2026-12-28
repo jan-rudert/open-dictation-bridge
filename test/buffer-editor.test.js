@@ -20,7 +20,8 @@ f.addEventListener("keydown", e => {
   assert.notStrictEqual(e.keyCode, 93, "never the context-menu key code");
 });
 f.addEventListener("keypress", e => {
-  if (e.charCode) { doc = doc.slice(0, cur) + String.fromCharCode(e.charCode) + doc.slice(cur); cur++; }
+  assert(!["ArrowLeft", "ArrowRight", "Backspace"].includes(e.key), "no keypress for " + e.key);
+  if (e.charCode && e.charCode >= 32) { doc = doc.slice(0, cur) + String.fromCharCode(e.charCode) + doc.slice(cur); cur++; }
 });
 console.log("buffer-editor.js");
 t("only Google Docs fields", () => { assert(B.isSupported(f)); });
