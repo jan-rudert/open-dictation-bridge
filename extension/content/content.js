@@ -82,6 +82,9 @@
   function refresh() {
     const ed = findEditor();
     if (ed) activate(ed.el, ed.natText);
+    // Google Docs takes the focus away from its hidden input field now and then; that field is
+    // the only text target of the document, so it stays reported while it exists.
+    else if (current && current.isConnected && ODB.buffer.isSupported(current)) return;
     else deactivate();
   }
 
